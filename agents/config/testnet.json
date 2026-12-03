@@ -1,0 +1,6 @@
+{
+  "network": "testnet",
+  "mirror": "https://testnet.mirrornode.hedera.com",
+  "operator": "0.0.11696126",
+  "board": null
+}

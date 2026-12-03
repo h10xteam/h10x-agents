@@ -12,12 +12,20 @@ Work in progress. This repository starts at the beginning of the hackathon: ever
 ## Run (Hedera testnet)
 
 Needs Node 22 and the Hedera Agent Accounts plugin for Claude Code, installed for the same user. The agents reuse
-the plugin's local signer as it is: they never read or copy the agent key. No npm dependencies.
+the plugin's local signer as it is: they never read or copy the agent key. The only npm dependency is the Hedera
+SDK, for the board topic (`npm install --ignore-scripts`).
 
 ```
 npm test
 node agents/tools/probe.mjs   # read-only: payment tools, agent keys, mandates and limits
 node agents/tools/pay.mjs --mandate NAME --to 0.0.X --hbar 0.1
+```
+
+The board is one HCS topic (JSON messages, v1) where tasks, results, scores and payments are published. Only the
+board account can write to it; anyone can read it from the mirror node:
+
+```
+node agents/tools/board.mjs read 0.0.TOPIC
 ```
 
 `pay.mjs` checks the mandate (allowlist, per-payment limit, what can still be spent today), asks Agent Accounts to
@@ -40,6 +48,7 @@ Every account listed here is controlled by the H10X team. Payments between them 
 | --- | --- |
 | 0.0.11542623 | Team wallet (HashPack) |
 | 0.0.11427919 | Team wallet (H10X Wallet) |
+| 0.0.11696126 | H10X Agents board account: pays HCS fees, only writer of the board topic |
 
 Agent accounts, topics and contracts will be added here as they are created.
 

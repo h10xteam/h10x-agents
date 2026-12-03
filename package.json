@@ -9,6 +9,10 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "probe": "node agents/tools/probe.mjs"
+    "probe": "node agents/tools/probe.mjs",
+    "board": "node agents/tools/board.mjs read"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.91.0"
   }
 }
