@@ -93,3 +93,14 @@ test("buildState keeps the ERC-8004 identity and the on-chain feedback of each r
   assert.deepEqual([agents[0].model, agents[0].payout, agents[0].erc8004.agentId], ["m", "0.0.1", "42"]);
   assert.deepEqual(tasks[0].results.W.feedback, { value: 1, txId: "0.0.2@2.2" });
 });
+
+test("buildState keeps what each manager did in the agent company", () => {
+  const msgs = [
+    { type: "agent", name: "W" },
+    { type: "company", manager: "W", action: "hire", agent: "Scout-1", cap: { maxPerTx: "25000000", dailyCap: "100000000" } },
+    { type: "company", manager: "W", action: "mandate", verdict: "refused", reasons: ["maxPerTx over the leash"] },
+    { type: "company", manager: "W", action: "mandate", verdict: "signed", limits: [{ maxPerTx: "20000000", dailyCap: "100000000" }] },
+  ];
+  const { agents } = buildState(msgs.map((msg, i) => ({ sequence: i + 1, at: `${i}.0`, payer: "0.0.9", msg })), { boardAccount: "0.0.9" });
+  assert.deepEqual(agents[0].company.map((c) => [c.action, c.verdict]), [["hire", null], ["mandate", "refused"], ["mandate", "signed"]]);
+});

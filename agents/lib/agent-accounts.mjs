@@ -151,6 +151,8 @@ export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = fals
       return sig;
     },
     execute: (intent, agentSig) => call(payments, "execute_transaction", { intent, agentSig }),
+    // A new agent key in the local signer (only its public key ever comes out)
+    createAgentKey: (label) => call(signer, "create-agent-did", { label }),
     async close() {
       await Promise.allSettled([payments.close(), signer.close()]);
     },

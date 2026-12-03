@@ -47,7 +47,7 @@ export function buildState(messages, { boardAccount } = {}) {
   const agents = new Map();
   const tasks = new Map();
   const agent = (name) => {
-    if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, erc8004: null, rounds: [] });
+    if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, erc8004: null, rounds: [], company: [] });
     return agents.get(name);
   };
   for (const { msg, at, payer, sequence } of messages) {
@@ -56,6 +56,8 @@ export function buildState(messages, { boardAccount } = {}) {
       const a = agent(msg.name);
       for (const k of ["provider", "model", "payout"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
+    } else if (msg.type === "company" && msg.manager) {
+      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null });
     } else if (msg.type === "task" && msg.id) {
       tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {

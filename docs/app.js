@@ -19,6 +19,15 @@ const txLink = (txId) => {
 };
 const acctLink = (id) => (id ? `<a href="${HASHSCAN}/account/${esc(id)}">${esc(id)}</a>` : "—");
 
+function companyLine(c) {
+  const lim = (l) => (l ? `${hbar(Number(l.maxPerTx))} per payment · ${hbar(Number(l.dailyCap))} a day` : "");
+  if (c.action === "hire") return `<span>Hired <b>${esc(c.agent)}</b> · may give it up to ${lim(c.cap)}</span>`;
+  if (c.action === "mandate" && c.verdict === "signed") return `<span>✓ Signed a mandate: ${esc(lim(c.limits?.[0]))}</span>`;
+  if (c.action === "mandate" && c.verdict === "refused") return `<span class="ko-text">✗ Refused a mandate over its leash</span>`;
+  if (c.action === "allowance") return `<span>${c.verdict === "signed" ? "✓ Approved" : "✗ Refused"} an allowance to Agent Accounts</span>`;
+  return "";
+}
+
 function agentCard(a) {
   const au = a.autonomy;
   return `<article class="agent">
@@ -37,6 +46,7 @@ function agentCard(a) {
       <div class="muted">${esc(au.why)}. Next: ${esc(au.next)}.</div>
       <div class="muted">Paid into ${acctLink(a.payout)}</div>
     </div>
+    ${a.company.length ? `<div class="chain"><span class="muted">Agent company</span>${a.company.slice(-4).map(companyLine).join("")}</div>` : ""}
     ${a.erc8004 ? `<div class="chain" data-agent="${esc(a.erc8004.agentId)}">
       <span class="muted">ERC-8004 on Hedera</span>
       <b><a href="${HASHSCAN}/contract/${IDENTITY_REGISTRY}">Agent #${esc(a.erc8004.agentId)}</a></b>

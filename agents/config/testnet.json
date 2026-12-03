@@ -32,5 +32,11 @@
     "maxPerPaymentHbar": "0.2",
     "maxPerRoundHbar": "0.5",
     "maxPerDayHbar": "5"
+  },
+  "walletConnect": {
+    "projectId": "7fb8274deda9e56e30a8d960d719cb54"
+  },
+  "company": {
+    "subFraction": 0.5
   }
 }
