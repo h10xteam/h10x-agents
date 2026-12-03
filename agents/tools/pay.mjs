@@ -53,8 +53,11 @@ export async function pay({
   open = openAgentAccounts,
   openOptions = {},
   now = () => Math.floor(Date.now() / 1000),
+  auto = null, // { maxTinybars }: pay without asking, only up to that amount (on top of every mandate check)
 }) {
   if (tinybars <= 0n) throw new Error("The amount must be above zero");
+  if (auto && tinybars > BigInt(auto.maxTinybars)) throw new Error(`Over the autopay limit of ${formatHbar(auto.maxTinybars)} per payment`);
+  if (!auto && typeof confirm !== "function") throw new Error("Paying needs a confirmation (or autopay)");
   const aa = await open(openOptions);
   try {
     const keys = await aa.agentKeys();
@@ -111,10 +114,14 @@ export async function pay({
     out(`  valid until  ${new Date(Number(msg.validBefore) * 1000).toISOString()}`);
     out(`  contract     ${PAYMENT_ROUTER} (chain 296)`);
     if (spend) out(`  today        ${formatHbar(spend.dailySpent)} spent, ${formatHbar(spend.spendable)} still spendable`);
-    const answer = await confirm('Type "pay" to sign and send: ');
-    if (lower(answer).trim() !== "pay") {
-      out("Cancelled. Nothing signed.");
-      return { ok: false, cancelled: true };
+    if (auto) {
+      out(`  approval     automatic: every check passed and it is within ${formatHbar(auto.maxTinybars)}`);
+    } else {
+      const answer = await confirm('Type "pay" to sign and send: ');
+      if (lower(answer).trim() !== "pay") {
+        out("Cancelled. Nothing signed.");
+        return { ok: false, cancelled: true };
+      }
     }
 
     const intent = Object.fromEntries(INTENT_FIELDS.map((f) => [f, msg[f]]));

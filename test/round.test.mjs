@@ -7,6 +7,7 @@ import { extractJson, mirrorTool, pickGeminiModel, runClaude, runGemini } from "
 import { loadTeam, teamFile } from "../agents/lib/team.mjs";
 import { compactAnswer, consensusTimestamp, score, taskPrompt, truthAt } from "../agents/lib/verify.mjs";
 import { round } from "../agents/tools/round.mjs";
+import { ledgerFile, spentToday } from "../agents/lib/autopay.mjs";
 import { accounts } from "../agents/tools/team.mjs";
 import { HEXKEY, fakeSdk } from "./fixtures/fake-sdk.mjs";
 
@@ -174,4 +175,40 @@ test("round: task, both workers, measured scores, pays only who earned it, all o
   const types2 = sdk2.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message).type);
   assert.deepEqual(types2, ["task", "result", "score"]);
   assert.equal(paid2.length, 0);
+});
+
+test("round --auto: pays without asking, inside the per-round and per-day autopay limits", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const both = { ...config, workers: config.workers.map((w) => ({ ...w, payout: w.payout ?? "0.0.9002" })) };
+  const run = async (cfg) => {
+    const paid = [];
+    const lines = [];
+    await round({
+      config: cfg,
+      env: creds(["hedera-key", "anthropic-key", "gemini-key"]),
+      home,
+      sdk: fakeSdk(),
+      fetchImpl,
+      auto: true,
+      now: () => 1796319446797,
+      runWorkerImpl: async () => ({ text: good, usage: null }),
+      payImpl: async (a) => (paid.push(a), { ok: true, result: { txId: "0.0.1@1.1" } }),
+      out: (l) => lines.push(l),
+    });
+    return { paid, text: lines.join("\n") };
+  };
+  const a = await run({ ...both, autopay: { maxPerPaymentHbar: "0.2", maxPerRoundHbar: "0.15", maxPerDayHbar: "1" } });
+  assert.equal(a.paid.length, 1, "the second payment would pass 0.15 HBAR in the round");
+  assert.deepEqual(a.paid[0].auto, { maxTinybars: 20_000_000n });
+  assert.equal(a.paid[0].confirm, undefined);
+  assert.match(a.text, /over the autopay limit of 0.15 HBAR per round/);
+  assert.equal(spentToday(home, "2026-12-03"), 10_000_000n);
+  assert.equal(fs.statSync(ledgerFile(home)).mode & 0o777, 0o600);
+  const b = await run({ ...both, autopay: { maxPerPaymentHbar: "0.2", maxPerRoundHbar: "1", maxPerDayHbar: "0.2" } });
+  assert.equal(b.paid.length, 1, "only 0.1 HBAR left today");
+  assert.match(b.text, /autopay limit of 0.2 HBAR a day is reached/);
+  assert.equal(spentToday(home, "2026-12-03"), 20_000_000n);
+  assert.equal(spentToday(home, "2026-12-04"), 0n, "a new day starts from zero");
 });

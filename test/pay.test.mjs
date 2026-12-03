@@ -129,3 +129,20 @@ test("pay refuses before signing: tampered intent, wrong contract, cancel, limit
   await assert.rejects(pay({ ...base, tinybars: 0n }), /above zero/);
   assert.equal(signed().length, 0);
 });
+
+test("autopay: no question, same checks, and never above its own limit", async (t) => {
+  const { signed, open } = await setup(t);
+  const lines = [];
+  const asked = [];
+  const r = await pay({ mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, open, auto: { maxTinybars: 20_000_000n }, confirm: async (q) => (asked.push(q), "pay"), out: (l) => lines.push(l) });
+  assert.equal(r.ok, true);
+  assert.equal(asked.length, 0, "autopay never asks");
+  assert.match(lines.join("\n"), /approval     automatic/);
+  assert.equal(signed().length, 1);
+  await assert.rejects(pay({ mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 30_000_000n, open, auto: { maxTinybars: 20_000_000n }, out: () => {} }), /autopay limit of 0.2 HBAR/);
+  await assert.rejects(pay({ mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 1n, open, out: () => {} }), /needs a confirmation/);
+  const tampered = await setup(t, { tamper: { destination: "0x" + "8".repeat(40) } });
+  const bad = await pay({ mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, open: tampered.open, auto: { maxTinybars: 20_000_000n }, out: () => {} });
+  assert.equal(bad.ok, false, "autopay still refuses a tampered intent");
+  assert.equal(tampered.signed().length, 0);
+});

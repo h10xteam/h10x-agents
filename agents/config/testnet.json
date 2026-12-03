@@ -25,5 +25,10 @@
       "model": "gemini-3.5-flash",
       "payout": "0.0.11716815"
     }
-  ]
+  ],
+  "autopay": {
+    "maxPerPaymentHbar": "0.2",
+    "maxPerRoundHbar": "0.5",
+    "maxPerDayHbar": "5"
+  }
 }

@@ -6,11 +6,13 @@
 //   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment)
 //
 //   hagente correr agents/tools/round.mjs            asks before each payment
+//   hagente correr agents/tools/round.mjs --auto     pays by itself, within the autopay limits of the config
 //   hagente correr agents/tools/round.mjs --no-pay   task, work and scores only
 
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseHbar, formatHbar } from "../lib/agent-accounts.mjs";
+import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
 import { encodeMessage } from "../lib/board.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { hederaClient } from "../lib/hedera.mjs";
@@ -45,6 +47,7 @@ export async function round({
   now = Date.now,
   confirm,
   noPay = false,
+  auto = false,
   payImpl = pay,
   openOptions,
   runWorkerImpl = runWorker,
@@ -134,14 +137,37 @@ export async function round({
     if (noPay) {
       out("\n--no-pay: nothing paid.");
     } else {
+      const limits = autopayLimits(config);
+      const day = utcDay(now());
+      let paidThisRound = 0n;
       for (const r of results.filter((x) => x.passed)) {
         out(`\nPaying ${r.worker.name} for ${task.id}`);
         if (!r.worker.payout) {
           out("  ✗ no payout account (team.mjs accounts)");
           continue;
         }
+        if (auto && paidThisRound + reward > limits.perRound) {
+          out(`  ✗ skipped: over the autopay limit of ${formatHbar(limits.perRound)} per round`);
+          continue;
+        }
+        if (auto && spentToday(home, day) + reward > limits.perDay) {
+          out(`  ✗ skipped: the autopay limit of ${formatHbar(limits.perDay)} a day is reached`);
+          continue;
+        }
         try {
-          const p = await payImpl({ mandate: config.verifier.mandate, to: r.worker.payout, tinybars: reward, confirm, out, openOptions });
+          const p = await payImpl({
+            mandate: config.verifier.mandate,
+            to: r.worker.payout,
+            tinybars: reward,
+            confirm,
+            out,
+            openOptions,
+            auto: auto ? { maxTinybars: limits.perPayment } : null,
+          });
+          if (p.ok && auto) {
+            paidThisRound += reward;
+            recordAutopay(home, day, reward);
+          }
           if (p.ok) {
             r.paid = p.result?.txId ?? true;
             await post(
@@ -172,12 +198,13 @@ export async function round({
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   (async () => {
     const args = process.argv.slice(2);
-    if (args.some((a) => a !== "--no-pay")) throw new Error("Usage: round.mjs [--no-pay]");
+    if (args.length > 1 || args.some((a) => a !== "--no-pay" && a !== "--auto")) throw new Error("Usage: round.mjs [--auto | --no-pay]");
     const noPay = args.includes("--no-pay");
-    if (!noPay && !process.stdin.isTTY) throw new Error("round.mjs needs a terminal to confirm payments (or --no-pay)");
-    const rl = noPay ? null : readline.createInterface({ input: process.stdin, output: process.stdout });
+    const auto = args.includes("--auto");
+    if (!noPay && !auto && !process.stdin.isTTY) throw new Error("round.mjs needs a terminal to confirm payments (or --auto / --no-pay)");
+    const rl = noPay || auto ? null : readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
-      await round({ noPay, confirm: (q) => rl.question(q) });
+      await round({ noPay, auto, confirm: rl ? (q) => rl.question(q) : undefined });
     } finally {
       rl?.close();
     }

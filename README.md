@@ -27,7 +27,12 @@ A round, from the box (`hagente correr` hands the API keys and the board key to 
 ```
 hagente correr agents/tools/team.mjs accounts     # once: a payout account per worker
 hagente correr agents/tools/round.mjs             # task → workers → measured scores → payments
+hagente auto 60                                   # a round every hour, paying by itself
 ```
+
+In automatic mode nobody confirms payments: the verifier pays by itself, but only inside the limits the owner signed
+in Agent Accounts (per payment and per day) and inside its own autopay limits (`autopay` in the config: per payment,
+per round, per day). The owner can stop the mandate at any time from the Agent Accounts console or the H10X Wallet.
 
 1. The board publishes a task: every balance of the H10X Index testnet vault at a fixed consensus timestamp.
 2. Two workers do it, one on Claude and one on Gemini, each with a single tool that reads the mirror node.
