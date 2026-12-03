@@ -40,12 +40,29 @@ export async function accounts({ config = loadConfig(), out = console.log, env =
   return made;
 }
 
+// Takes a worker out of the rounds and says so on the board (its history and identity stay).
+export async function retire({ name, config = loadConfig(), out = console.log, env = process.env, sdk } = {}) {
+  const r = (config.retired ?? []).find((w) => w.name === name);
+  if (!r) throw new Error(`${name} is not in the retired list of the config`);
+  if ((config.workers ?? []).some((w) => w.name === name)) throw new Error(`${name} is still an active worker in the config`);
+  const client = await hederaClient({ operator: config.operator, keyText: needSecret(SECRET_NAMES.hedera, env), sdk });
+  try {
+    const sent = await client.submit(config.board, encodeMessage({ type: "agent", name, status: "retired", reason: r.reason, by: "H10X team" }));
+    out(`✓ ${name} retired, board sequence ${sent.sequence}`);
+    return sent;
+  } finally {
+    client.close();
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] !== "accounts") {
-    console.error("Usage: team.mjs accounts");
+  const [cmd, name] = process.argv.slice(2);
+  const run = cmd === "accounts" ? () => accounts() : cmd === "retire" && name ? () => retire({ name }) : null;
+  if (!run) {
+    console.error("Usage: team.mjs accounts | retire NAME");
     process.exitCode = 1;
   } else {
-    accounts().catch((e) => {
+    run().catch((e) => {
       console.error(`✗ ${preview(e?.message ?? String(e), 800)}`);
       process.exitCode = 1;
     });

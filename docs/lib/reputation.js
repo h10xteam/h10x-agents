@@ -54,7 +54,7 @@ export function buildState(messages, { boardAccount } = {}) {
     if (!msg || (boardAccount && payer && payer !== boardAccount)) continue;
     if (msg.type === "agent" && msg.name) {
       const a = agent(msg.name);
-      for (const k of ["provider", "model", "payout"]) if (msg[k]) a[k] = msg[k];
+      for (const k of ["provider", "model", "payout", "status", "reason"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
       agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null });
@@ -85,7 +85,8 @@ export function buildState(messages, { boardAccount } = {}) {
     a.avgTokens = counted.length ? Math.round(avg(counted.map((r) => r.tokens))) : null;
     a.autonomy = autonomy(scores);
   }
-  return { agents: [...agents.values()], tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)) };
+  const order = (a) => (a.status === "retired" ? 1 : 0);
+  return { agents: [...agents.values()].sort((x, y) => order(x) - order(y)), tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)) };
 }
 
 export function decodeBase64Json(b64) {

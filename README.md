@@ -30,7 +30,7 @@ own limits. That rule is enforced by the agent's own wallet, which refuses to si
 sequenceDiagram
   participant B as Board (HCS)
   participant C as Worker-Claude
-  participant G as Worker-Gemini
+  participant G as Worker-Sonnet
   participant V as Verifier
   participant M as Mirror node
   participant AA as Agent Accounts
@@ -45,17 +45,21 @@ sequenceDiagram
   V->>B: scores
   V->>R: giveFeedback(score) for each agent
   V->>AA: pays the workers that passed (Verifier-A mandate)
-  C->>AA: pays Gemini for the second opinion, through its hire Scout-1
+  C->>AA: pays Sonnet for the second opinion, through its hire Scout-1
 ```
 
 1. The board publishes a task: every balance (HBAR and HTS tokens) of the H10X Index testnet vault `0.0.10872949` at
    a fixed consensus timestamp.
-2. Two workers do it — one on Claude, one on Gemini — each with a single tool that reads the mirror node.
+2. Two workers do it — Worker-Claude on Claude Haiku and Worker-Sonnet on Claude Sonnet — each with a single tool
+   that reads the mirror node. Same task, same tool: the board shows what each model costs in time and tokens.
 3. The verifier reads the truth from the mirror node and scores each answer: one point per balance it got exactly right.
 4. Workers that pass (score ≥ 0.9) are paid 0.1 HBAR from the verifier's Agent Accounts mandate, automatically.
 5. The score goes on-chain as ERC-8004 feedback.
-6. If Worker-Claude was paid and Worker-Gemini reached the same answer, Worker-Claude pays Gemini 20% of its reward for
-   the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
+6. If Worker-Claude was paid and Worker-Sonnet reached the same answer, Worker-Claude pays Worker-Sonnet 20% of its
+   reward for the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
+
+A Gemini worker ran the first rounds. It was retired because the free Gemini API tier was too often unavailable (402,
+503, timeouts); its measured rounds and its ERC-8004 feedback stay on the board, as they happened.
 
 A round runs every hour. Every step is a message on the board, so anyone can audit it.
 
@@ -117,7 +121,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 43 tests, no network
+npm test                                            # 45 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
@@ -131,7 +135,7 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | --- | --- |
 | `agents/lib/agent-accounts.mjs` | payments through Agent Accounts, with the intent checks |
 | `agents/lib/mcp.mjs` | minimal MCP client (HTTP and stdio), no dependencies |
-| `agents/lib/llm.mjs` | the two workers (Claude, Gemini) and their mirror-node tool |
+| `agents/lib/llm.mjs` | the workers' brains (Anthropic and Gemini APIs) and their mirror-node tool |
 | `agents/lib/verify.mjs` | the task and its measurement |
 | `agents/lib/erc8004.mjs` | identities and feedback |
 | `agents/lib/agent-wallet.mjs` | the company rule |
@@ -158,8 +162,10 @@ Every account here is controlled by the H10X team. Payments between them are tes
 | 0.0.11427919 | Team wallet (H10X Wallet); owner of the Burnbytes-W mandate |
 | 0.0.11696126 | Board account: pays HCS fees, only writer of the board, gives the ERC-8004 feedback |
 | 0.0.11716719 | The board topic (HCS) |
-| 0.0.11716814 · 0.0.11716815 | Worker-Claude · Worker-Gemini, created by the board account with 1 HBAR each |
-| ERC-8004 agents 214 · 215 | Worker-Claude · Worker-Gemini in the Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e`, owned by their accounts |
+| 0.0.11716814 | Worker-Claude (Claude Haiku), created by the board account with 1 HBAR · ERC-8004 agent 214 |
+| Worker-Sonnet | Worker on Claude Sonnet, created by the board account with 1 HBAR (account and agent id below once created) |
+| 0.0.11716815 | Worker-Gemini, retired · ERC-8004 agent 215 |
+| ERC-8004 registry | Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e` on Hedera testnet; each agent identity is owned by the worker's own account |
 | Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |
 | 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
 | 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |

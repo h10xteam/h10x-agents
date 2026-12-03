@@ -104,3 +104,13 @@ test("buildState keeps what each manager did in the agent company", () => {
   const { agents } = buildState(msgs.map((msg, i) => ({ sequence: i + 1, at: `${i}.0`, payer: "0.0.9", msg })), { boardAccount: "0.0.9" });
   assert.deepEqual(agents[0].company.map((c) => [c.action, c.verdict]), [["hire", null], ["mandate", "refused"], ["mandate", "signed"]]);
 });
+
+test("a retired agent keeps its history and goes last", () => {
+  const msgs = [
+    { type: "agent", name: "Old", provider: "gemini" },
+    { type: "agent", name: "New", provider: "anthropic" },
+    { type: "agent", name: "Old", status: "retired", reason: "unavailable" },
+  ];
+  const { agents } = buildState(msgs.map((msg, i) => ({ sequence: i + 1, at: "1.0", payer: "0.0.9", msg })), { boardAccount: "0.0.9" });
+  assert.deepEqual(agents.map((a) => [a.name, a.status ?? null, a.provider]), [["New", null, "anthropic"], ["Old", "retired", "gemini"]]);
+});

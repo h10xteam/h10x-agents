@@ -21,11 +21,10 @@
       "agentId": "214"
     },
     {
-      "name": "Worker-Gemini",
-      "provider": "gemini",
-      "model": "gemini-3.5-flash",
-      "payout": "0.0.11716815",
-      "agentId": "215"
+      "name": "Worker-Sonnet",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "payout": null
     }
   ],
   "autopay": {
@@ -41,8 +40,16 @@
     "secondOpinion": {
       "manager": "Worker-Claude",
       "via": "Scout-1",
-      "to": "Worker-Gemini",
+      "to": "Worker-Sonnet",
       "share": 0.2
     }
-  }
+  },
+  "retired": [
+    {
+      "name": "Worker-Gemini",
+      "payout": "0.0.11716815",
+      "agentId": "215",
+      "reason": "the free Gemini API tier was too often unavailable (402, 503, timeouts)"
+    }
+  ]
 }

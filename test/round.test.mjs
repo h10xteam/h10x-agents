@@ -267,3 +267,15 @@ test("workers retry a busy provider (429/5xx) and give up on other errors", asyn
   );
   assert.equal(badCalls, 1, "no retries for a wrong key");
 });
+
+import { retire } from "../agents/tools/team.mjs";
+
+test("retire: only a worker listed as retired and no longer active; said on the board", async () => {
+  const sdk = fakeSdk();
+  const cfg = { ...config, workers: [config.workers[0]], retired: [{ name: "Worker-Gemini", reason: "too often unavailable" }] };
+  await retire({ name: "Worker-Gemini", config: cfg, env: creds(["hedera-key"]), sdk, out: () => {} });
+  const msg = JSON.parse(sdk.sent.find((s) => s.kind === "submit").message);
+  assert.deepEqual([msg.type, msg.name, msg.status, msg.reason], ["agent", "Worker-Gemini", "retired", "too often unavailable"]);
+  await assert.rejects(retire({ name: "Worker-Claude", config: cfg, env: creds(["hedera-key"]), sdk: fakeSdk() }), /not in the retired list/);
+  await assert.rejects(retire({ name: "Worker-Gemini", config: { ...cfg, workers: config.workers }, env: creds(["hedera-key"]), sdk: fakeSdk() }), /still an active worker/);
+});

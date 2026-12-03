@@ -32,7 +32,8 @@ function companyLine(c) {
 function agentCard(a) {
   const au = a.autonomy;
   return `<article class="agent">
-    <header><h3>${esc(a.name)}</h3><span class="badge l${au.level}">${esc(au.name)}</span></header>
+    <header><h3>${esc(a.name)}</h3>${a.status === "retired" ? `<span class="badge retired">Retired</span>` : `<span class="badge l${au.level}">${esc(au.name)}</span>`}</header>
+    ${a.status === "retired" ? `<div class="muted retired-note">Out of the rounds: ${esc(a.reason ?? "")}</div>` : ""}
     <div class="model">${esc(a.provider ?? "")} · ${esc(a.model ?? "")}</div>
     <p class="rep">${au.reputation === null ? "—" : au.reputation.toFixed(2)}<small>reputation · last ${Math.min(au.rounds, 10)} rounds</small></p>
     <div class="stats">
