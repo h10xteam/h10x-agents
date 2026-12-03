@@ -1,0 +1,35 @@
+# H10X Agents
+
+**Agent Accounts decide how much an agent may spend. H10X measures, on the network, whether it has earned it.**
+
+H10X Agents is being built during ETHGlobal Agentic Markets (December 2026), on Hedera testnet.
+Live page: [agents.h10xindex.xyz](https://agents.h10xindex.xyz)
+
+## Status
+
+Work in progress. This repository starts at the beginning of the hackathon: everything in it is built during the event.
+
+## What existed before the hackathon
+
+These are prior work by the same team. They are not part of this repository; it only connects to them.
+
+- **H10X Index**: an index DTF vault on Hedera, with its website [h10xindex.xyz](https://h10xindex.xyz).
+- **H10X Wallet**: the team's mobile wallet. Before the event it gained WalletConnect support for Hedera Agent Accounts, so a person can link and stop agents from it.
+- **A read-only basket watcher** for the H10X Index, used as a test task for agents.
+
+## Team accounts (testnet)
+
+Every account listed here is controlled by the H10X team. Payments between them are tests, not revenue.
+
+| Account | What it is |
+| --- | --- |
+| 0.0.11542623 | Team wallet (HashPack) |
+| 0.0.11427919 | Team wallet (H10X Wallet) |
+
+Agent accounts, topics and contracts will be added here as they are created.
+
+## AI assistance
+
+Part of the code is written with the help of AI coding assistants. Everything is reviewed and committed by the team.
+
+— H10X team
