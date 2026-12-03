@@ -245,3 +245,25 @@ test("second opinion: the manager pays the worker that confirmed its answer, thr
   const disagree = await run({ anthropic: good, gemini: '{"hbar":"1234","tokens":[]}' });
   assert.ok(!disagree.paid.some((p) => p.mandate === "Scout-1"), "no fee when the answers differ");
 });
+
+test("workers retry a busy provider (429/5xx) and give up on other errors", async () => {
+  let calls = 0;
+  const replies = [
+    new Response('{"error":"busy"}', { status: 503 }),
+    new Response('{"error":"slow down"}', { status: 429 }),
+    json({ content: [{ type: "text", text: '{"hbar":"1","tokens":[]}' }], usage: { input_tokens: 1, output_tokens: 1 } }),
+  ];
+  const r = await runClaude({ key: "k", model: "m", system: "s", prompt: "p", tool: async () => "", retryDelays: [1, 1], fetchImpl: async () => (calls++, replies.shift()) });
+  assert.equal(calls, 3);
+  assert.equal(r.text, '{"hbar":"1","tokens":[]}');
+  await assert.rejects(
+    runGemini({ key: "k", model: "m", system: "s", prompt: "p", tool: async () => "", retryDelays: [1, 1], fetchImpl: async () => new Response("{}", { status: 503 }) }),
+    /Gemini HTTP 503/,
+  );
+  let badCalls = 0;
+  await assert.rejects(
+    runClaude({ key: "k", model: "m", system: "s", prompt: "p", tool: async () => "", retryDelays: [1, 1], fetchImpl: async () => (badCalls++, new Response("{}", { status: 401 })) }),
+    /Anthropic HTTP 401/,
+  );
+  assert.equal(badCalls, 1, "no retries for a wrong key");
+});

@@ -49,23 +49,32 @@ export function extractJson(text) {
   return null;
 }
 
-async function postJson(fetchImpl, url, headers, body, who) {
-  const res = await fetchImpl(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(90_000),
-  });
-  const text = await res.text();
-  if (!res.ok) {
+// Busy or overloaded providers (429, 5xx) get two more tries, as any careful agent would do.
+export const RETRY_DELAYS_MS = [5_000, 15_000];
+const TRANSIENT = new Set([429, 500, 502, 503, 504, 529]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function postJson(fetchImpl, url, headers, body, who, delays = RETRY_DELAYS_MS) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90_000),
+    });
+    const text = await res.text();
+    if (res.ok) return JSON.parse(text);
+    if (TRANSIENT.has(res.status) && attempt < delays.length) {
+      await sleep(delays[attempt]);
+      continue;
+    }
     const err = new Error(`${who} HTTP ${res.status}: ${text.slice(0, 300)}`);
     err.status = res.status;
     throw err;
   }
-  return JSON.parse(text);
 }
 
-export async function runClaude({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch }) {
+export async function runClaude({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch, retryDelays = RETRY_DELAYS_MS }) {
   const messages = [{ role: "user", content: prompt }];
   const usage = { input: 0, output: 0, toolCalls: 0 };
   for (let turn = 0; turn <= MAX_TOOL_CALLS; turn++) {
@@ -75,6 +84,7 @@ export async function runClaude({ key, model, system, prompt, tool, fetchImpl = 
       { "x-api-key": key, "anthropic-version": "2023-06-01" },
       { model, max_tokens: 1_500, system, messages, tools: [{ name: TOOL.name, description: TOOL.description, input_schema: TOOL.schema }] },
       "Anthropic",
+      retryDelays,
     );
     usage.input += r.usage?.input_tokens ?? 0;
     usage.output += r.usage?.output_tokens ?? 0;
@@ -110,7 +120,7 @@ export async function pickGeminiModel({ key, wanted, fetchImpl = globalThis.fetc
   return pick;
 }
 
-export async function runGemini({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch }) {
+export async function runGemini({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch, retryDelays = RETRY_DELAYS_MS }) {
   const contents = [{ role: "user", parts: [{ text: prompt }] }];
   const usage = { input: 0, output: 0, toolCalls: 0 };
   const body = () => ({
@@ -121,11 +131,11 @@ export async function runGemini({ key, model, system, prompt, tool, fetchImpl = 
   for (let turn = 0; turn <= MAX_TOOL_CALLS; turn++) {
     let r;
     try {
-      r = await postJson(fetchImpl, `${GEMINI}/models/${model}:generateContent`, { "x-goog-api-key": key }, body(), "Gemini");
+      r = await postJson(fetchImpl, `${GEMINI}/models/${model}:generateContent`, { "x-goog-api-key": key }, body(), "Gemini", retryDelays);
     } catch (e) {
       if (e.status !== 404 || turn > 0) throw e;
       model = await pickGeminiModel({ key, wanted: model, fetchImpl });
-      r = await postJson(fetchImpl, `${GEMINI}/models/${model}:generateContent`, { "x-goog-api-key": key }, body(), "Gemini");
+      r = await postJson(fetchImpl, `${GEMINI}/models/${model}:generateContent`, { "x-goog-api-key": key }, body(), "Gemini", retryDelays);
     }
     usage.input += r.usageMetadata?.promptTokenCount ?? 0;
     usage.output += r.usageMetadata?.candidatesTokenCount ?? 0;

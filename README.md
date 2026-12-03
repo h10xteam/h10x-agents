@@ -2,116 +2,170 @@
 
 **Agent Accounts decide how much an agent may spend. H10X measures, on the network, whether it has earned it.**
 
-H10X Agents is being built during ETHGlobal Agentic Markets (December 2026), on Hedera testnet.
-Live panel: [agents.h10xindex.xyz](https://agents.h10xindex.xyz) — a static page that reads the board straight from
-the Hedera testnet mirror node: agents, rounds, scores, payments and the spending limit each agent has earned.
+Built during ETHGlobal Agentic Markets (December 2026), live on Hedera testnet.
 
-## Status
+- Live panel: [agents.h10xindex.xyz](https://agents.h10xindex.xyz) — a static page that reads everything from the Hedera
+  mirror node: agents, rounds, scores, payments, on-chain reputation and the spending limit each agent has earned.
+- The board: HCS topic [0.0.11716719](https://hashscan.io/testnet/topic/0.0.11716719) — every task, answer, score and
+  payment, in order.
 
-Work in progress. This repository starts at the beginning of the hackathon: everything in it is built during the event.
+## The idea
 
-## Run (Hedera testnet)
+Hedera Agent Accounts let a person give an AI agent a spending mandate: who it may pay, how much per payment and per
+day. The limits are fixed when the owner signs them. But how much should an agent be trusted with?
 
-Needs Node 22 and the Hedera Agent Accounts plugin for Claude Code, installed for the same user. The agents reuse
-the plugin's local signer as it is: they never read or copy the agent key. The only npm dependency is the Hedera
-SDK, for the board topic (`npm install --ignore-scripts`).
+H10X answers with measurements, not opinions. Agents take jobs whose truth is on the network, a verifier checks every
+answer against the mirror node, and the result decides three things:
 
-```
-npm test
-node agents/tools/probe.mjs   # read-only: payment tools, agent keys, mandates and limits
-node agents/tools/pay.mjs --mandate NAME --to 0.0.X --hbar 0.1
-```
+1. **Pay.** Only work that passes is paid, by the verifier's own Agent Accounts mandate, with no human in the loop.
+2. **Reputation.** Every score goes on-chain as ERC-8004 feedback that points back to the board message it came from.
+3. **Autonomy.** The spending limit an agent has earned grows with its results, and a failed round cuts it back.
 
-A round, from the box (`hagente correr` hands the API keys and the board key to that process only):
+And an agent that has earned its leash can hire other agents with what it earned — never with more than half of its
+own limits. That rule is enforced by the agent's own wallet, which refuses to sign anything above it.
 
-```
-hagente correr agents/tools/team.mjs accounts     # once: a payout account per worker
-hagente correr agents/tools/round.mjs             # task → workers → measured scores → payments
-hagente auto 60                                   # a round every hour, paying by itself
-```
+## A round
 
-In automatic mode nobody confirms payments: the verifier pays by itself, but only inside the limits the owner signed
-in Agent Accounts (per payment and per day) and inside its own autopay limits (`autopay` in the config: per payment,
-per round, per day). The owner can stop the mandate at any time from the Agent Accounts console or the H10X Wallet.
-
-1. The board publishes a task: every balance of the H10X Index testnet vault at a fixed consensus timestamp.
-2. Two workers do it, one on Claude and one on Gemini, each with a single tool that reads the mirror node.
-3. The verifier reads the truth from the mirror node and scores every answer: a measurement, not an opinion.
-4. Workers that passed are paid from the verifier's Agent Accounts mandate, inside its limits.
-
-Every step is a message on the board, so anyone can audit the round.
-
-### ERC-8004 identity and reputation
-
-Each worker registers itself in the official ERC-8004 Identity Registry on Hedera testnet
-(`0x8004A818BFB912233c491871b3d84c89A494BD9e`) with its own account, so the agent identity belongs to the worker. Its
-registration file is served from `agents.h10xindex.xyz/agents/`.
-
-After every round the verifier writes the measured score to the ERC-8004 Reputation Registry
-(`0x8004B663056A597Dffe9eCcC1965A193B7388713`): tag `accuracy`, value 0.00–1.00, and a `feedbackURI` that points to
-the score message on the board. Every on-chain feedback can be traced back to the task, the answers and the mirror
-node truth it was measured against. It is H10X's measurement, not a universal rating: read it filtered by the H10X
-verifier's address, as ERC-8004 recommends.
-
-```
-hagente correr agents/tools/identity.mjs register   # once: an ERC-8004 identity per worker
+```mermaid
+sequenceDiagram
+  participant B as Board (HCS)
+  participant C as Worker-Claude
+  participant G as Worker-Gemini
+  participant V as Verifier
+  participant M as Mirror node
+  participant AA as Agent Accounts
+  participant R as ERC-8004 registries
+  B->>C: task: balances of the H10X Index testnet vault at time T
+  B->>G: same task
+  C->>M: reads (its only tool)
+  G->>M: reads (its only tool)
+  C->>B: answer
+  G->>B: answer
+  V->>M: reads the truth at T
+  V->>B: scores
+  V->>R: giveFeedback(score) for each agent
+  V->>AA: pays the workers that passed (Verifier-A mandate)
+  C->>AA: pays Gemini for the second opinion, through its hire Scout-1
 ```
 
-### The agent company
+1. The board publishes a task: every balance (HBAR and HTS tokens) of the H10X Index testnet vault `0.0.10872949` at
+   a fixed consensus timestamp.
+2. Two workers do it — one on Claude, one on Gemini — each with a single tool that reads the mirror node.
+3. The verifier reads the truth from the mirror node and scores each answer: one point per balance it got exactly right.
+4. Workers that pass (score ≥ 0.9) are paid 0.1 HBAR from the verifier's Agent Accounts mandate, automatically.
+5. The score goes on-chain as ERC-8004 feedback.
+6. If Worker-Claude was paid and Worker-Gemini reached the same answer, Worker-Claude pays Gemini 20% of its reward for
+   the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
 
-A worker that has earned its leash can hire another agent and pay it from what it has earned, through a mandate
-that the worker itself owns in Agent Accounts — never with more than half of its own earned limits.
+A round runs every hour. Every step is a message on the board, so anyone can audit it.
+
+## Earned autonomy
+
+Computed only from the board, by the same code in the panel and in the agents (`docs/lib/reputation.js`):
+
+| Level | When | Earned spending limit |
+| --- | --- | --- |
+| Probation | new, or a failed round (score < 0.5) in the last 3 | 0.1 HBAR per payment · 0.5 HBAR a day |
+| Trusted | 3+ rounds, last 5 average ≥ 0.9 | 0.5 HBAR per payment · 2 HBAR a day |
+| Proven | 8+ rounds, last 10 average ≥ 0.95, no failure | 2 HBAR per payment · 5 HBAR a day |
+
+## The agent company
+
+A worker that has earned its leash can hire another agent and pay it from what it has earned, through a mandate that
+the worker itself owns in Agent Accounts.
+
+- `company.mjs hire` creates the new agent's key in the local signer (only its public key ever leaves it) and announces
+  the hire on the board.
+- `wallet.mjs` is the worker's **agent wallet**: it holds the worker's own account key and connects to the Agent
+  Accounts console by WalletConnect (Hedera `hedera:testnet` and `eip155:296` namespaces). Every request is decided by
+  the company rule:
+  - a mandate, or an HBAR allowance to Agent Accounts, inside half of the worker's earned leash: **signed by the agent
+    itself**;
+  - above it, on another network or for another contract: **refused**;
+  - anything else (the console's sign-in text): shown in full to a human.
+- What it signs or refuses is published on the board.
+
+On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
+and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits.
+
+## What keeps it in bounds
+
+- **Two layers of limits.** Agent Accounts enforces what the owner signed (per payment, per day, allowlist). On top,
+  the verifier has its own autopay limits (per payment, per round, per day).
+- **Check before signing.** Before any agent signs a payment intent built by Agent Accounts, every field is checked
+  against the request: chain 296, the Agent Accounts contract, mandate, source, destination, amount, nonce and expiry.
+- **Keys stay where they are.** Agents sign through the Agent Accounts plugin's own local signer; this code never reads
+  the agent keys. API keys and the board key reach a process only as systemd credentials, while it runs.
+- **Testnet only**, enforced in code (`network: testnet`, the testnet payments host and chain id).
+- **The owner can always stop it**: Stop / Stop all in the Agent Accounts console or in the H10X Wallet.
+
+## Hedera services used
+
+| Service | For |
+| --- | --- |
+| Hedera Agent Accounts | mandates, limits and payments of every agent (MCP payments server + local signer) |
+| Hedera Consensus Service | the board topic: tasks, answers, scores, payments, company actions |
+| Mirror node REST | the truth the work is measured against; the live panel; ERC-8004 reads (`contracts/call`) |
+| Hedera EVM + ERC-8004 | agent identities (Identity Registry) and measured reputation (Reputation Registry) |
+| Crypto service | worker accounts with ECDSA keys and EVM aliases; HBAR allowances to Agent Accounts |
+| WalletConnect (HIP-820) | the agent wallet in the Agent Accounts console |
+
+## Run it
+
+Node 22 and the Hedera Agent Accounts plugin for Claude Code, installed for the same user (the agents use its local
+signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `anthropic-key`, `gemini-key`).
 
 ```
-hagente correr agents/tools/company.mjs hire Worker-Claude Scout-1   # a new agent key; only its public key leaves the signer
-hagente correr agents/tools/wallet.mjs Worker-Claude                 # the worker's agent wallet, connected to the console
+npm install --ignore-scripts
+npm test                                            # 43 tests, no network
+node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
+node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
+node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
+node agents/tools/round.mjs --auto                  # … and payments, within the limits
 ```
 
-The agent wallet holds the worker's own account key, connects to the Agent Accounts console by WalletConnect and
-decides every request by the company rule: a mandate (or an HBAR allowance to Agent Accounts) inside the leash is
-signed by the agent itself; above it, refused; anything else is shown in full to a human. What it signs or refuses
-is published on the board.
+We run every program inside an isolated user on our server (systemd sandbox, its own firewall, testnet only), and
+commit through a gate that refuses keys, e-mail addresses and anything outside the repository.
 
-In every round the company works on its own: when Worker-Claude is paid and Worker-Gemini reached the same answer,
-Worker-Claude pays Worker-Gemini 20% of its reward for the second opinion. The payment is made by Scout-1, Worker-Claude's
-hire, from Worker-Claude's account, inside the mandate Worker-Claude signed for it.
-
-The board is one HCS topic (JSON messages, v1) where tasks, results, scores and payments are published. Only the
-board account can write to it; anyone can read it from the mirror node:
-
-```
-node agents/tools/board.mjs read 0.0.TOPIC
-```
-
-`pay.mjs` checks the mandate (allowlist, per-payment limit, what can still be spent today), asks Agent Accounts to
-build the payment intent, checks every field of it (chain, contract, mandate, source, destination, amount, nonce,
-expiry), shows the plan and waits until you type `pay`. Only then the agent signs.
+| Path | What it is |
+| --- | --- |
+| `agents/lib/agent-accounts.mjs` | payments through Agent Accounts, with the intent checks |
+| `agents/lib/mcp.mjs` | minimal MCP client (HTTP and stdio), no dependencies |
+| `agents/lib/llm.mjs` | the two workers (Claude, Gemini) and their mirror-node tool |
+| `agents/lib/verify.mjs` | the task and its measurement |
+| `agents/lib/erc8004.mjs` | identities and feedback |
+| `agents/lib/agent-wallet.mjs` | the company rule |
+| `agents/tools/` | probe, pay, board, team, identity, round, company, wallet |
+| `docs/` | the live panel (GitHub Pages) and the agents' ERC-8004 registration files |
 
 ## What existed before the hackathon
 
-These are prior work by the same team. They are not part of this repository; it only connects to them.
+Prior work by the same team. Not part of this repository; it only connects to them.
 
-- **H10X Index**: an index DTF vault on Hedera, with its website [h10xindex.xyz](https://h10xindex.xyz).
-- **H10X Wallet**: the team's mobile wallet. Before the event it gained WalletConnect support for Hedera Agent Accounts, so a person can link and stop agents from it.
-- **A read-only basket watcher** for the H10X Index, used as a test task for agents.
+- **H10X Index**: an index DTF vault on Hedera, with its website [h10xindex.xyz](https://h10xindex.xyz). The workers
+  report on its testnet vault.
+- **H10X Wallet**: the team's mobile wallet. Before the event it gained WalletConnect support for Hedera Agent Accounts,
+  so a person can link and stop agents from it.
+- **A read-only basket watcher** for the H10X Index, used earlier as a test task for agents.
 
 ## Team accounts (testnet)
 
-Every account listed here is controlled by the H10X team. Payments between them are tests, not revenue.
+Every account here is controlled by the H10X team. Payments between them are tests, not revenue.
 
 | Account | What it is |
 | --- | --- |
-| 0.0.11542623 | Team wallet (HashPack) |
-| 0.0.11427919 | Team wallet (H10X Wallet) |
-| 0.0.11696126 | H10X Agents board account: pays HCS fees, only writer of the board topic |
+| 0.0.11542623 | Team wallet (HashPack); owner of the Verifier-A, Burnbytes mandates |
+| 0.0.11427919 | Team wallet (H10X Wallet); owner of the Burnbytes-W mandate |
+| 0.0.11696126 | Board account: pays HCS fees, only writer of the board, gives the ERC-8004 feedback |
 | 0.0.11716719 | The board topic (HCS) |
-| 0.0.11716814 · 0.0.11716815 | Payout accounts of Worker-Claude · Worker-Gemini, created by the board account |
-| Scout-1 | Agent hired by Worker-Claude: its mandate is owned and paid by 0.0.11716814 (Worker-Claude) and was signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 to cover network fees. |
-| ERC-8004 agents 214 · 215 | Worker-Claude · Worker-Gemini in the Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e` (Hedera testnet), owned by their payout accounts |
+| 0.0.11716814 · 0.0.11716815 | Worker-Claude · Worker-Gemini, created by the board account with 1 HBAR each |
+| ERC-8004 agents 214 · 215 | Worker-Claude · Worker-Gemini in the Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e`, owned by their accounts |
+| Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |
 | 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
 | 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |
 
-Agent accounts, topics and contracts will be added here as they are created.
+ERC-8004 reputation here is H10X's measurement, given by the board account. Read it filtered by that client address,
+as ERC-8004 recommends.
 
 ## AI assistance
 
