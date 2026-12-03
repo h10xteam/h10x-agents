@@ -17,7 +17,12 @@ the plugin's local signer as it is: they never read or copy the agent key. No np
 ```
 npm test
 node agents/tools/probe.mjs   # read-only: payment tools, agent keys, mandates and limits
+node agents/tools/pay.mjs --mandate NAME --to 0.0.X --hbar 0.1
 ```
+
+`pay.mjs` checks the mandate (allowlist, per-payment limit, what can still be spent today), asks Agent Accounts to
+build the payment intent, checks every field of it (chain, contract, mandate, source, destination, amount, nonce,
+expiry), shows the plan and waits until you type `pay`. Only then the agent signs.
 
 ## What existed before the hackathon
 

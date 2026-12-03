@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,60 +8,12 @@ import { connect, httpTransport, parseSse, resultData, stdioTransport, toolSigna
 import { assertTestnet, credentialServer, expand, findPlugin, paymentsServer, signerEnv } from "../agents/lib/plugin.mjs";
 import { preview, redact } from "../agents/lib/redact.mjs";
 import { contextArgs, probe, publicKeysIn } from "../agents/tools/probe.mjs";
+import { MANDATE, fakePayments } from "./fixtures/fake-payments.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_SIGNER = path.join(here, "fixtures", "fake-signer.mjs");
 const HEX64 = "ab".repeat(32);
-const PUB = "02" + "cd".repeat(32);
-
-// Fake remote payments server: Streamable HTTP, answers in SSE split across chunks, with a session id.
-function fakeRemote() {
-  const seen = [];
-  const server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => (body += d));
-    req.on("end", () => {
-      if (req.method === "DELETE") {
-        seen.push({ method: "DELETE", session: req.headers["mcp-session-id"] });
-        res.writeHead(200).end();
-        return;
-      }
-      const msg = JSON.parse(body);
-      seen.push({ method: msg.method, session: req.headers["mcp-session-id"], protocol: req.headers["mcp-protocol-version"], params: msg.params });
-      if (msg.id === undefined) {
-        res.writeHead(202).end();
-        return;
-      }
-      let result;
-      if (msg.method === "initialize") {
-        result = { protocolVersion: "2025-06-18", serverInfo: { name: "fake-payments", version: "9" }, capabilities: { tools: {} } };
-      } else if (msg.method === "tools/list" && !msg.params?.cursor) {
-        result = {
-          tools: [
-            { name: "get_capabilities", inputSchema: { type: "object", properties: {} } },
-            { name: "build_intent", inputSchema: { type: "object", properties: { agent_mandate_id: { type: "string" }, value: { type: "string" } }, required: ["agent_mandate_id"] } },
-          ],
-          nextCursor: "p2",
-        };
-      } else if (msg.method === "tools/list") {
-        result = { tools: [{ name: "resolve_agent_context", inputSchema: { type: "object", properties: { agent_pub_keys: { type: "array", items: { type: "string" } }, state: { type: "boolean" } }, required: ["agent_pub_keys"] } }] };
-      } else if (msg.method === "tools/call" && msg.params.name === "get_capabilities") {
-        result = { content: [{ type: "text", text: "plain text capabilities" }] };
-      } else if (msg.method === "tools/call" && msg.params.name === "resolve_agent_context") {
-        result = { structuredContent: { mandates: [{ id: "m-1", nonce: 3, keys: msg.params.arguments.agent_pub_keys }] }, content: [] };
-      } else {
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "unknown" } }));
-        return;
-      }
-      const sse = `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\r\n\r\n`;
-      res.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "s-1" });
-      res.write(": comment\n\n");
-      res.write(sse.slice(0, 20));
-      setTimeout(() => res.end(sse.slice(20)), 5);
-    });
-  });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}/mcp` })));
-}
+const PUB = "0x02" + "cd".repeat(32);
 
 test("parseSse keeps incomplete events for later and ignores comments", () => {
   const [a, rest] = parseSse(': hi\n\ndata: {"id":1}\n\ndata: {"id"');
@@ -73,7 +24,7 @@ test("parseSse keeps incomplete events for later and ignores comments", () => {
 });
 
 test("HTTP transport: session id, protocol header, paging and SSE chunks", async () => {
-  const { server, seen, url } = await fakeRemote();
+  const { server, seen, url } = await fakePayments();
   try {
     const c = await connect(httpTransport(url));
     assert.equal(c.serverInfo.name, "fake-payments");
@@ -98,7 +49,7 @@ test("stdio transport: answers server pings, skips log lines, reports exit", asy
   const tools = await c.listTools();
   assert.equal(toolSignature(tools[1]), "sign-eip712-payload(domain*: object, types*: object, message*: object, did: string)");
   const keys = resultData(await c.callTool("list-agent-keys"));
-  assert.equal(keys.keys[0].publicKey, PUB);
+  assert.equal(keys[0].did, PUB);
   await c.close();
 
   const dead = stdioTransport({ command: process.execPath, args: ["-e", "process.stderr.write('boom'); process.exit(3)"] });
@@ -156,7 +107,7 @@ test("findPlugin reads .mcp.json like Claude Code and keeps testnet only", () =>
 });
 
 test("probe end to end against fakes: lists tools, finds keys, asks for mandates, saves a redacted copy", async () => {
-  const { server, url } = await fakeRemote();
+  const { server, url } = await fakePayments();
   const saveDir = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-save-"));
   const lines = [];
   try {
@@ -174,7 +125,7 @@ test("probe end to end against fakes: lists tools, finds keys, asks for mandates
     assert.equal(r.ok, true, text);
     assert.match(text, /build_intent\(agent_mandate_id\*: string, value: string\)/);
     assert.match(text, /public keys found: 1/);
-    assert.match(text, /"id":"m-1"/);
+    assert.ok(text.includes(MANDATE));
     assert.ok(!text.includes(HEX64), "a 64-hex value reached the output");
     assert.match(text, /Nothing was signed or paid/);
     const saved = fs.readdirSync(saveDir);

@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  checkIntent,
+  compressKey,
+  formatHbar,
+  longZero,
+  parseHbar,
+  primaryTypeOf,
+  sameMandate,
+  signingTypes,
+} from "../agents/lib/agent-accounts.mjs";
+import { openAgentAccounts } from "../agents/lib/agent-accounts.mjs";
+import { parseArgs, pay } from "../agents/tools/pay.mjs";
+import { DEST, MANDATE, ROUTER, SOURCE_EVM, fakePayments } from "./fixtures/fake-payments.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const FAKE_SIGNER = path.join(here, "fixtures", "fake-signer.mjs");
+
+function setup(t, opts) {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "h10x-sign-")), "sign.log");
+  return fakePayments(opts).then(({ server, seen, url }) => {
+    t.after(() => server.close());
+    const plugin = {
+      name: "hedera-agent-accounts",
+      version: "test",
+      root: "/x",
+      servers: {
+        "hedera-payments": { type: "http", url },
+        "agent-credential": { type: "stdio", command: process.execPath, args: [FAKE_SIGNER], env: { FAKE_SIGN_LOG: log } },
+      },
+    };
+    const signed = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : []);
+    return { seen, signed, open: () => openAgentAccounts({ plugin, allowAnyHost: true }) };
+  });
+}
+
+test("amounts, addresses and keys", () => {
+  assert.equal(parseHbar("0.1"), 10_000_000n);
+  assert.equal(parseHbar("2"), 200_000_000n);
+  assert.equal(parseHbar("0.00000001"), 1n);
+  assert.throws(() => parseHbar("0.000000001"));
+  assert.throws(() => parseHbar("-1"));
+  assert.equal(formatHbar(10_000_000n), "0.1 HBAR");
+  assert.equal(formatHbar("500000000"), "5 HBAR");
+  assert.equal(longZero("0.0.11427919"), "0x0000000000000000000000000000000000ae604f");
+  assert.equal(compressKey("0x04" + "cd".repeat(32) + "ef".repeat(31) + "e1"), "0x03" + "cd".repeat(32));
+  assert.equal(compressKey("0x02" + "CD".repeat(32)), "0x02" + "cd".repeat(32));
+  assert.ok(sameMandate("0x" + MANDATE.replace(/-/g, "") + "0".repeat(32), MANDATE));
+  assert.ok(sameMandate(MANDATE, MANDATE));
+  assert.ok(!sameMandate("0x" + "1".repeat(64), MANDATE));
+  assert.deepEqual(parseArgs(["--mandate", "Burnbytes-W", "--to", "0.0.1", "--hbar", "0.1"]), { mandate: "Burnbytes-W", to: "0.0.1", tinybars: 10_000_000n });
+  assert.throws(() => parseArgs(["--mandate", "x", "--to", "y", "--hbar", "1", "--tinybars", "1"]));
+  assert.throws(() => parseArgs(["--yes"]));
+});
+
+test("checkIntent accepts the exact intent and names every difference", () => {
+  const now = 1_000_000;
+  const typed = {
+    domain: { chainId: 296, verifyingContract: ROUTER },
+    types: {
+      EIP712Domain: [{ name: "chainId", type: "uint256" }],
+      Intent: ["mandateId", "asset", "source", "destination", "value", "intentNonce", "validBefore"].map((name) => ({ name, type: "uint256" })),
+    },
+    message: { mandateId: MANDATE, asset: "0x" + "0".repeat(40), source: SOURCE_EVM, destination: DEST.evmAddress, value: "10000000", intentNonce: "3", validBefore: String(now + 300) },
+  };
+  const expect = { mandateId: MANDATE, asset: "0x" + "0".repeat(40), sources: [SOURCE_EVM.toUpperCase().replace("0X", "0x")], destination: DEST.evmAddress, value: 10_000_000n, intentNonce: "3" };
+  assert.equal(primaryTypeOf(typed), "Intent");
+  assert.deepEqual(Object.keys(signingTypes(typed)), ["Intent"]);
+  assert.deepEqual(checkIntent(typed, expect, now), []);
+  const bad = structuredClone(typed);
+  bad.domain.chainId = 295;
+  bad.domain.verifyingContract = "0x" + "9".repeat(40);
+  bad.message.destination = "0x" + "8".repeat(40);
+  bad.message.value = "10000001";
+  bad.message.validBefore = String(now + 999_999);
+  bad.types.Intent.push({ name: "extra", type: "uint256" });
+  const problems = checkIntent(bad, expect, now);
+  for (const word of ["chainId", "verifyingContract", "destination", "value", "validBefore", "fields"]) {
+    assert.ok(problems.some((p) => p.includes(word)), `${word} not reported: ${problems}`);
+  }
+});
+
+test("pay: plan, confirmation, signature without EIP712Domain, execution and the new spend", async (t) => {
+  const { seen, signed, open } = await setup(t);
+  const lines = [];
+  const r = await pay({ mandate: "burnbytes-w", to: "0.0.11542623", tinybars: 10_000_000n, open, confirm: async () => "pay", out: (l) => lines.push(l) });
+  const text = lines.join("\n");
+  assert.equal(r.ok, true, text);
+  assert.match(text, /amount       0.1 HBAR/);
+  assert.match(text, /intent nonce 3/);
+  assert.match(text, /0x(77){32}/, "the transaction hash must be shown");
+  assert.match(text, /0.1 HBAR spent, 4.9 HBAR still spendable/);
+  const s = signed();
+  assert.equal(s.length, 1);
+  assert.equal(s[0].did, "0x02" + "cd".repeat(32));
+  const exec = seen.find((x) => x.tool === "execute_transaction");
+  assert.deepEqual(Object.keys(exec.args.intent).sort(), ["asset", "destination", "intentNonce", "mandateId", "source", "validBefore", "value"]);
+  assert.equal(exec.args.agentSig, "0x" + "11".repeat(65));
+  const built = seen.find((x) => x.tool === "build_intent");
+  assert.deepEqual(built.args, { agent_mandate_id: MANDATE, destination: DEST.evmAddress, asset: "0x" + "0".repeat(40), value: "10000000", intent_nonce: "3" });
+});
+
+test("pay refuses before signing: tampered intent, wrong contract, cancel, limits, allowlist", async (t) => {
+  const cases = [
+    [{ tamper: { destination: "0x" + "8".repeat(40) } }, {}, /does not match/],
+    [{ tamper: { value: "99" } }, {}, /does not match/],
+    [{ router: "0x" + "9".repeat(40) }, {}, /verifyingContract/],
+    [{}, { confirm: async () => "yes" }, /Cancelled/],
+  ];
+  for (const [opts, extra, expected] of cases) {
+    const { seen, signed, open } = await setup(t, opts);
+    const lines = [];
+    const r = await pay({ mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, open, confirm: async () => "pay", out: (l) => lines.push(l), ...extra });
+    assert.equal(r.ok, false);
+    assert.match(lines.join("\n"), expected);
+    assert.equal(signed().length, 0, "nothing may be signed");
+    assert.ok(!seen.some((x) => x.tool === "execute_transaction"));
+  }
+  const { signed, open } = await setup(t);
+  const base = { mandate: "Burnbytes-W", to: DEST.accountId, open, confirm: async () => "pay", out: () => {} };
+  await assert.rejects(pay({ ...base, tinybars: 300_000_000n }), /per-payment limit of 2 HBAR/);
+  await assert.rejects(pay({ ...base, to: "0.0.999" }), /not on the allowlist/);
+  await assert.rejects(pay({ ...base, mandate: "Nope" }), /No mandate "Nope". Available: Burnbytes-W/);
+  await assert.rejects(pay({ ...base, tinybars: 0n }), /above zero/);
+  assert.equal(signed().length, 0);
+});
