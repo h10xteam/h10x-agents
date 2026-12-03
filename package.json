@@ -1,0 +1,14 @@
+{
+  "name": "h10x-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agents that earn what they spend: H10X measures on Hedera whether an agent has earned its Agent Accounts allowance.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "probe": "node agents/tools/probe.mjs"
+  }
+}

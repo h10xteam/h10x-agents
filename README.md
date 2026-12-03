@@ -9,6 +9,16 @@ Live page: [agents.h10xindex.xyz](https://agents.h10xindex.xyz)
 
 Work in progress. This repository starts at the beginning of the hackathon: everything in it is built during the event.
 
+## Run (Hedera testnet)
+
+Needs Node 22 and the Hedera Agent Accounts plugin for Claude Code, installed for the same user. The agents reuse
+the plugin's local signer as it is: they never read or copy the agent key. No npm dependencies.
+
+```
+npm test
+node agents/tools/probe.mjs   # read-only: payment tools, agent keys, mandates and limits
+```
+
 ## What existed before the hackathon
 
 These are prior work by the same team. They are not part of this repository; it only connects to them.
