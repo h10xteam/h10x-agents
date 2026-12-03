@@ -17,13 +17,13 @@
       "name": "Worker-Claude",
       "provider": "anthropic",
       "model": "claude-haiku-5-5",
-      "payout": null
+      "payout": "0.0.11716814"
     },
     {
       "name": "Worker-Gemini",
       "provider": "gemini",
       "model": "gemini-3.5-flash",
-      "payout": null
+      "payout": "0.0.11716815"
     }
   ]
 }

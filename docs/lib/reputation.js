@@ -1,0 +1,112 @@
+// Reputation and earned autonomy, computed only from what is on the board (HCS). Shared by the web panel and the
+// agents. No dependencies: it runs in the browser and in Node.
+//
+// The leash: how much an agent may spend grows with its measured results and a failure cuts it back.
+//   Probation  new or recently failed          0.1 HBAR per payment, 0.5 HBAR a day
+//   Trusted    3+ rounds, last 5 average ≥ 0.9  0.5 HBAR per payment, 2 HBAR a day
+//   Proven     8+ rounds, last 10 average ≥ 0.95 and no failure in them   2 HBAR per payment, 5 HBAR a day
+// A score below 0.5 in the last 3 rounds sends the agent back to Probation.
+
+export const LEVELS = [
+  { level: 0, name: "Probation", maxPerTx: 10_000_000, dailyCap: 50_000_000 },
+  { level: 1, name: "Trusted", maxPerTx: 50_000_000, dailyCap: 200_000_000 },
+  { level: 2, name: "Proven", maxPerTx: 200_000_000, dailyCap: 500_000_000 },
+];
+const FAIL = 0.5;
+
+const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const round3 = (x) => (x === null ? null : Math.round(x * 1000) / 1000);
+
+export function autonomy(scores) {
+  const n = scores.length;
+  const last = (k) => scores.slice(-k);
+  const reputation = round3(avg(last(10)));
+  let level = 0;
+  let why;
+  let next;
+  if (n && last(3).some((s) => s < FAIL)) {
+    why = "a failed round in the last 3 cut it back";
+    next = "3 clean rounds in a row";
+  } else if (n >= 8 && avg(last(10)) >= 0.95 && last(10).every((s) => s >= FAIL)) {
+    level = 2;
+    why = `${n} rounds, last 10 average ${round3(avg(last(10)))}`;
+    next = "top level";
+  } else if (n >= 3 && avg(last(5)) >= 0.9) {
+    level = 1;
+    why = `${n} rounds, last 5 average ${round3(avg(last(5)))}`;
+    next = `${Math.max(0, 8 - n)} more round(s) with a 0.95 average and no failure`;
+  } else {
+    why = n ? `${n} round(s) so far` : "no rounds yet";
+    next = n >= 3 ? "a 0.9 average over the last 5 rounds" : `${3 - n} more round(s) with a 0.9 average`;
+  }
+  return { ...LEVELS[level], reputation, rounds: n, why, next };
+}
+
+// Board messages ({ sequence, at, payer, msg }) → agents and tasks. Only messages paid by the board account count.
+export function buildState(messages, { boardAccount } = {}) {
+  const agents = new Map();
+  const tasks = new Map();
+  const agent = (name) => {
+    if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, rounds: [] });
+    return agents.get(name);
+  };
+  for (const { msg, at, payer, sequence } of messages) {
+    if (!msg || (boardAccount && payer && payer !== boardAccount)) continue;
+    if (msg.type === "agent" && msg.name) {
+      Object.assign(agent(msg.name), { provider: msg.provider ?? null, model: msg.model ?? null, payout: msg.payout ?? null });
+    } else if (msg.type === "task" && msg.id) {
+      tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], results: {} });
+    } else if (msg.task && tasks.has(msg.task) && msg.agent) {
+      const t = tasks.get(msg.task);
+      const r = (t.results[msg.agent] ??= { agent: msg.agent });
+      if (msg.type === "result") Object.assign(r, { model: msg.model, ms: msg.ms ?? null, tokens: msg.tokens ?? null, tools: msg.tools ?? null, error: msg.answer?.error ?? null });
+      if (msg.type === "score") Object.assign(r, { score: Number(msg.score), passed: !!msg.passed, right: msg.right, items: msg.items });
+      if (msg.type === "payment") Object.assign(r, { paid: { tinybars: Number(msg.tinybars ?? 0), txId: msg.txId ?? null, to: msg.to ?? null } });
+    }
+  }
+  for (const t of tasks.values()) {
+    for (const r of Object.values(t.results)) {
+      const a = agent(r.agent);
+      if (!a.model && r.model) a.model = r.model;
+      if (typeof r.score === "number") a.rounds.push({ task: t.id, at: t.at, ...r });
+    }
+  }
+  for (const a of agents.values()) {
+    const scores = a.rounds.map((r) => r.score);
+    const timed = a.rounds.filter((r) => typeof r.ms === "number");
+    const counted = a.rounds.filter((r) => typeof r.tokens === "number");
+    a.earned = a.rounds.reduce((s, r) => s + (r.paid?.tinybars ?? 0), 0);
+    a.avgSeconds = timed.length ? round3(avg(timed.map((r) => r.ms / 1000))) : null;
+    a.avgTokens = counted.length ? Math.round(avg(counted.map((r) => r.tokens))) : null;
+    a.autonomy = autonomy(scores);
+  }
+  return { agents: [...agents.values()], tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)) };
+}
+
+export function decodeBase64Json(b64) {
+  try {
+    const bin = atob(b64);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const msg = JSON.parse(new TextDecoder().decode(bytes));
+    return msg && msg.v === 1 && typeof msg.type === "string" ? msg : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchBoard(mirror, topicId, fetchImpl = globalThis.fetch) {
+  const out = [];
+  let next = `/api/v1/topics/${topicId}/messages?order=asc&limit=100`;
+  while (next) {
+    const res = await fetchImpl(new URL(next, mirror).href);
+    if (!res.ok) throw new Error(`Mirror node HTTP ${res.status}`);
+    const page = await res.json();
+    for (const m of page.messages ?? []) {
+      out.push({ sequence: m.sequence_number, at: m.consensus_timestamp, payer: m.payer_account_id, msg: decodeBase64Json(m.message) });
+    }
+    next = page.links?.next ?? null;
+  }
+  return out;
+}
+
+export const hbar = (tinybars) => `${(tinybars / 1e8).toLocaleString("en-US", { maximumFractionDigits: 8 })} HBAR`;
