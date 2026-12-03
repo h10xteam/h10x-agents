@@ -46,12 +46,44 @@ export function fakeSdk() {
     setInitialBalance(v) { return this.set("initial", v); }
     setAccountMemo(v) { return this.set("memo", v); }
   }
+  class ContractFunctionParameters {
+    constructor() { this.list = []; }
+  }
+  for (const m of ["addString", "addUint256", "addInt128", "addUint8", "addBytes32"]) {
+    ContractFunctionParameters.prototype[m] = function (v) { this.list.push([m, v instanceof Uint8Array ? `bytes${v.length}` : v]); return this; };
+  }
+  let nextAgentId = 41;
+  class ContractExecuteTransaction extends Tx {
+    constructor() { super("contract"); }
+    setContractId(v) { return this.set("contractId", v); }
+    setGas(v) { return this.set("gas", v); }
+    setFunction(name, params) { this.set("fn", name); return this.set("params", params.list); }
+    execute(client) {
+      if (failContract) throw new Error("CONTRACT_REVERT_EXECUTED");
+      const r = super.execute(client);
+      const fn = this.fields.fn;
+      r.getRecord = async () => ({
+        contractFunctionResult: {
+          logs: fn === "register"
+            ? [{ topics: [Buffer.from("ddf252ad1be2c89b69c2b068fc378daa" + "952ba7f163c4a11628f55a4df523b3ef", "hex")] },
+               { topics: [Buffer.from("ca52e62c367d81bb2e328eb795f7c7ba" + "24afb478408a26c0e201d155c449bc4a", "hex"), Buffer.from((++nextAgentId).toString(16).padStart(64, "0"), "hex")] }]
+            : [],
+        },
+      });
+      return r;
+    }
+  }
+  let failContract = false;
   let generated = 0;
   return {
+    failContracts(v = true) { failContract = v; },
+    ContractFunctionParameters,
+    ContractExecuteTransaction,
+    ContractId: { fromString: (s) => s },
     sent,
     PrivateKey: {
       fromStringECDSA: (t) => (t === HEXKEY ? key : null),
-      fromStringDer: () => key,
+      fromStringDer: (t) => (String(t).startsWith("der-secret") ? { worker: t, publicKey: key.publicKey } : key),
       generateECDSA: () => {
         const id = ++generated;
         return { id, toStringDer: () => `der-secret-${id}`, publicKey: { toEvmAddress: () => String(id).padStart(40, "e") } };

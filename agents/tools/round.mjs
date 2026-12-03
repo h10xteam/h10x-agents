@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { parseHbar, formatHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
 import { encodeMessage } from "../lib/board.mjs";
+import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { hederaClient } from "../lib/hedera.mjs";
 import { extractJson, mirrorTool, runWorker } from "../lib/llm.mjs";
@@ -126,12 +127,40 @@ export async function round({
       r.passed = r.measured.score >= config.task.passScore;
       out(`  ${r.worker.name}: ${r.measured.right}/${r.measured.items} right → score ${r.measured.score}${r.passed ? " ✓ earned" : " ✗ not earned"}`);
       for (const w of r.measured.wrong.slice(0, 3)) out(`    - ${w}`);
-      await post(
+      const sent = await post(
         client,
         config.board,
         { type: "score", task: task.id, agent: r.worker.name, score: r.measured.score, right: r.measured.right, items: r.measured.items, passed: r.passed },
         out,
       );
+      r.scoreSequence = sent.sequence;
+    }
+
+    // ERC-8004: the measured score as on-chain feedback, pointing to the score message on the board
+    let reputationContract = null;
+    for (const r of results) {
+      if (!r.measured || r.worker.agentId === null || r.worker.agentId === undefined) continue;
+      try {
+        reputationContract ??= await contractIdOf(config.mirror, REPUTATION_REGISTRY, fetchImpl);
+        const fb = await giveFeedback({
+          sdk: client.sdk,
+          client: client.raw,
+          contractId: reputationContract,
+          agentId: r.worker.agentId,
+          score: r.measured.score,
+          feedbackURI: `${config.mirror}/api/v1/topics/${config.board}/messages/${r.scoreSequence}`,
+        });
+        r.feedback = fb.txId;
+        out(`  ERC-8004 feedback for ${r.worker.name} (agent ${r.worker.agentId}): ${(fb.value / 100).toFixed(2)}`);
+        await post(
+          client,
+          config.board,
+          { type: "feedback", task: task.id, agent: r.worker.name, agentId: String(r.worker.agentId), value: fb.value, decimals: 2, txId: fb.txId },
+          out,
+        );
+      } catch (e) {
+        out(`  ✗ ERC-8004 feedback for ${r.worker.name}: ${preview(e?.message ?? String(e), 200)}`);
+      }
     }
 
     if (noPay) {

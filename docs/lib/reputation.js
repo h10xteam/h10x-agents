@@ -47,13 +47,15 @@ export function buildState(messages, { boardAccount } = {}) {
   const agents = new Map();
   const tasks = new Map();
   const agent = (name) => {
-    if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, rounds: [] });
+    if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, erc8004: null, rounds: [] });
     return agents.get(name);
   };
   for (const { msg, at, payer, sequence } of messages) {
     if (!msg || (boardAccount && payer && payer !== boardAccount)) continue;
     if (msg.type === "agent" && msg.name) {
-      Object.assign(agent(msg.name), { provider: msg.provider ?? null, model: msg.model ?? null, payout: msg.payout ?? null });
+      const a = agent(msg.name);
+      for (const k of ["provider", "model", "payout"]) if (msg[k]) a[k] = msg[k];
+      if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "task" && msg.id) {
       tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {
@@ -62,6 +64,7 @@ export function buildState(messages, { boardAccount } = {}) {
       if (msg.type === "result") Object.assign(r, { model: msg.model, ms: msg.ms ?? null, tokens: msg.tokens ?? null, tools: msg.tools ?? null, error: msg.answer?.error ?? null });
       if (msg.type === "score") Object.assign(r, { score: Number(msg.score), passed: !!msg.passed, right: msg.right, items: msg.items });
       if (msg.type === "payment") Object.assign(r, { paid: { tinybars: Number(msg.tinybars ?? 0), txId: msg.txId ?? null, to: msg.to ?? null } });
+      if (msg.type === "feedback") Object.assign(r, { feedback: { value: Number(msg.value) / 10 ** Number(msg.decimals ?? 0), txId: msg.txId ?? null } });
     }
   }
   for (const t of tasks.values()) {

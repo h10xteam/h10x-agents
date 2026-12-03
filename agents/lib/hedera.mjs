@@ -33,6 +33,8 @@ export async function hederaClient({ operator, keyText, sdk }) {
   const key = parseOperatorKey(sdk, keyText);
   const client = sdk.Client.forTestnet().setOperator(sdk.AccountId.fromString(operator), key);
   return {
+    sdk,
+    raw: client,
     publicKeyRaw: key.publicKey.toStringRaw(),
     async createTopic(memo) {
       const resp = await new sdk.TopicCreateTransaction()

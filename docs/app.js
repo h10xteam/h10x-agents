@@ -1,4 +1,5 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary } from "./lib/erc8004.js";
 import { buildState, fetchBoard, hbar } from "./lib/reputation.js";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
@@ -36,6 +37,11 @@ function agentCard(a) {
       <div class="muted">${esc(au.why)}. Next: ${esc(au.next)}.</div>
       <div class="muted">Paid into ${acctLink(a.payout)}</div>
     </div>
+    ${a.erc8004 ? `<div class="chain" data-agent="${esc(a.erc8004.agentId)}">
+      <span class="muted">ERC-8004 on Hedera</span>
+      <b><a href="${HASHSCAN}/contract/${IDENTITY_REGISTRY}">Agent #${esc(a.erc8004.agentId)}</a></b>
+      <span class="summary muted">reading on-chain reputation…</span>
+    </div>` : ""}
   </article>`;
 }
 
@@ -51,7 +57,9 @@ function roundsTable(tasks, agents) {
       const detail = r.error ? esc(r.error) : [r.ms ? `${(r.ms / 1000).toFixed(1)} s` : null, r.tokens ? `${r.tokens.toLocaleString("en-US")} tokens` : null].filter(Boolean).join(" · ");
       const link = r.paid ? txLink(r.paid.txId) : null;
       const paid = r.paid ? `<small>paid ${hbar(r.paid.tinybars)}${link ? ` · <a href="${link}">tx</a>` : ""}</small>` : "";
-      return `<td class="cell">${score}<small>${detail}</small>${paid}</td>`;
+      const fbLink = r.feedback ? txLink(r.feedback.txId) : null;
+      const onchain = r.feedback ? `<small>ERC-8004 ${r.feedback.value.toFixed(2)}${fbLink ? ` · <a href="${fbLink}">tx</a>` : ""}</small>` : "";
+      return `<td class="cell">${score}<small>${detail}</small>${paid}${onchain}</td>`;
     });
     return `<tr><td class="cell"><b>${esc(t.id)}</b><small>${when(t.at)} · reward ${hbar(t.reward)}</small></td>${cells.join("")}</tr>`;
   });
@@ -67,10 +75,32 @@ async function refresh() {
     document.getElementById("agents").innerHTML = agents.length ? agents.map(agentCard).join("") : `<p class="muted">No agents yet.</p>`;
     document.querySelector("#rounds tbody").innerHTML = roundsTable(tasks, agents);
     status.className = "status live";
+    fillOnChain();
     text.textContent = `Live · Hedera testnet · board ${BOARD} · ${messages.length} messages · ${new Date().toLocaleTimeString()}`;
   } catch (e) {
     status.className = "status error";
     text.textContent = `Cannot read the board right now (${e.message}). Retrying…`;
+  }
+}
+
+// On-chain reputation (ERC-8004 getSummary, feedback given by the verifier = the board account)
+let verifierEvm = null;
+async function fillOnChain() {
+  const boxes = document.querySelectorAll(".chain[data-agent]");
+  if (!boxes.length) return;
+  try {
+    verifierEvm ??= await evmAddressOf(MIRROR, BOARD_ACCOUNT);
+  } catch {
+    return;
+  }
+  for (const box of boxes) {
+    const out = box.querySelector(".summary");
+    try {
+      const s = await onChainSummary(MIRROR, box.dataset.agent, verifierEvm);
+      out.textContent = s && s.count ? `reputation ${s.value.toFixed(2)} · ${s.count} feedback(s) from the H10X verifier` : "no on-chain feedback yet";
+    } catch {
+      out.textContent = "on-chain reputation unavailable right now";
+    }
   }
 }
 

@@ -21,7 +21,16 @@ export function loadTeam(config, home) {
     ...w,
     payout: w.payout ?? local[w.name]?.accountId ?? null,
     evmAddress: w.evmAddress ?? local[w.name]?.evmAddress ?? null,
+    agentId: w.agentId ?? local[w.name]?.agentId ?? null,
+    keyFile: local[w.name]?.keyFile ?? null,
   }));
+}
+
+export function saveWorkerFields(home, name, fields) {
+  const team = readTeamFile(home);
+  team.workers = { ...(team.workers ?? {}), [name]: { ...(team.workers?.[name] ?? {}), ...fields } };
+  fs.mkdirSync(path.dirname(teamFile(home)), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(teamFile(home), JSON.stringify(team, null, 2) + "\n", { mode: 0o600 });
 }
 
 export function saveWorkerAccount(home, name, { accountId, evmAddress, keyDer, txId }) {

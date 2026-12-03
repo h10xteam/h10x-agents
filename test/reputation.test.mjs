@@ -63,3 +63,33 @@ test("decode and fetch from the mirror node, following pages", async () => {
   assert.equal(out.length, 1);
   assert.equal(urls[0], "https://mirror.test/api/v1/topics/0.0.1/messages?order=asc&limit=100");
 });
+
+import { decodeSummary, encodeGetSummary } from "../docs/lib/erc8004.js";
+
+test("ERC-8004 getSummary call data and result, encoded by hand", () => {
+  const client = "0x" + "ab".repeat(20);
+  const w = (h) => h.padStart(64, "0");
+  const expected =
+    "0x81bbba58" +
+    w("2a") + w("80") + w("c0") + w("100") +
+    w("1") + w("ab".repeat(20)) +
+    w("8") + "6163637572616379".padEnd(64, "0") +
+    w("0");
+  assert.equal(encodeGetSummary(42, [client], "accuracy", ""), expected);
+  assert.deepEqual(decodeSummary("0x" + w("3") + w("53") + w("2")), { count: 3, value: 0.83, decimals: 2 });
+  assert.deepEqual(decodeSummary("0x" + w("1") + "f".repeat(64) + w("0")), { count: 1, value: -1, decimals: 0 });
+  assert.equal(decodeSummary("0x"), null);
+});
+
+test("buildState keeps the ERC-8004 identity and the on-chain feedback of each round", () => {
+  const msgs = [
+    { type: "agent", name: "W", provider: "anthropic", model: "m", payout: "0.0.1" },
+    { type: "agent", name: "W", erc8004: { agentId: "42", registry: "eip155:296:0x8004", txId: "0.0.1@1.1" } },
+    { type: "task", id: "t1", reward: "1" },
+    { type: "score", task: "t1", agent: "W", score: 1, passed: true },
+    { type: "feedback", task: "t1", agent: "W", agentId: "42", value: 100, decimals: 2, txId: "0.0.2@2.2" },
+  ];
+  const { agents, tasks } = buildState(msgs.map((msg, i) => ({ sequence: i + 1, at: "1.0", payer: "0.0.9", msg })), { boardAccount: "0.0.9" });
+  assert.deepEqual([agents[0].model, agents[0].payout, agents[0].erc8004.agentId], ["m", "0.0.1", "42"]);
+  assert.deepEqual(tasks[0].results.W.feedback, { value: 1, txId: "0.0.2@2.2" });
+});
