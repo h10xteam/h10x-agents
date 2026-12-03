@@ -9,67 +9,7 @@ import { ECDSA_DER_PREFIX, parseOperatorKey } from "../agents/lib/hedera.mjs";
 import { needSecret, readSecret } from "../agents/lib/secrets.mjs";
 import { init, read } from "../agents/tools/board.mjs";
 
-const HEXKEY = "1f".repeat(32);
-const PUB = "02" + "aa".repeat(32);
-
-// Minimal stand-in for the Hedera SDK: records what would be sent.
-function fakeSdk() {
-  const sent = [];
-  const key = { publicKey: { toStringRaw: () => PUB } };
-  class Tx {
-    constructor(kind) {
-      this.kind = kind;
-      this.fields = {};
-    }
-    execute() {
-      sent.push({ kind: this.kind, ...this.fields });
-      const n = sent.length;
-      return {
-        transactionId: { toString: () => `0.0.11696126@170000000${n}.0` },
-        getReceipt: async () => ({ topicId: { toString: () => "0.0.777" }, topicSequenceNumber: n - 1 }),
-      };
-    }
-  }
-  class TopicCreateTransaction extends Tx {
-    constructor() {
-      super("create");
-    }
-    setTopicMemo(v) {
-      this.fields.memo = v;
-      return this;
-    }
-    setAdminKey(v) {
-      this.fields.admin = v.toStringRaw();
-      return this;
-    }
-    setSubmitKey(v) {
-      this.fields.submit = v.toStringRaw();
-      return this;
-    }
-  }
-  class TopicMessageSubmitTransaction extends Tx {
-    constructor() {
-      super("submit");
-    }
-    setTopicId(v) {
-      this.fields.topic = v;
-      return this;
-    }
-    setMessage(v) {
-      this.fields.message = v;
-      return this;
-    }
-  }
-  return {
-    sent,
-    PrivateKey: { fromStringECDSA: (t) => (t === HEXKEY ? key : null), fromStringDer: () => key },
-    AccountId: { fromString: (s) => s },
-    TopicId: { fromString: (s) => s },
-    Client: { forTestnet: () => ({ setOperator() { return this; }, close() {} }) },
-    TopicCreateTransaction,
-    TopicMessageSubmitTransaction,
-  };
-}
+import { HEXKEY, PUB, fakeSdk } from "./fixtures/fake-sdk.mjs";
 
 function mirrorFetch(pages, account = { key: { _type: "ECDSA_SECP256K1", key: PUB }, balance: { balance: 100000000000 } }) {
   const calls = [];

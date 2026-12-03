@@ -51,6 +51,22 @@ export async function hederaClient({ operator, keyText, sdk }) {
       const receipt = await resp.getReceipt(client);
       return { sequence: String(receipt.topicSequenceNumber), txId: resp.transactionId.toString() };
     },
+    // A new account with a fresh ECDSA key and its EVM alias (so it can also own an Agent Accounts mandate later).
+    async createAccount({ memo, initialTinybars = 0 }) {
+      const newKey = sdk.PrivateKey.generateECDSA();
+      const resp = await new sdk.AccountCreateTransaction()
+        .setECDSAKeyWithAlias(newKey)
+        .setInitialBalance(sdk.Hbar.fromTinybars(initialTinybars))
+        .setAccountMemo(memo)
+        .execute(client);
+      const receipt = await resp.getReceipt(client);
+      return {
+        accountId: receipt.accountId.toString(),
+        evmAddress: "0x" + newKey.publicKey.toEvmAddress(),
+        keyDer: newKey.toStringDer(),
+        txId: resp.transactionId.toString(),
+      };
+    },
     close: () => client.close(),
   };
 }

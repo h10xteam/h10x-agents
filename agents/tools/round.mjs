@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// One round of H10X Agents:
+//   1. the board publishes a task (HCS)
+//   2. each worker (Claude, Gemini) does it with a mirror-node tool and its answer is published
+//   3. the verifier measures every answer against the mirror node and publishes the score
+//   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment)
+//
+//   hagente correr agents/tools/round.mjs            asks before each payment
+//   hagente correr agents/tools/round.mjs --no-pay   task, work and scores only
+
+import readline from "node:readline/promises";
+import { pathToFileURL } from "node:url";
+import { parseHbar, formatHbar } from "../lib/agent-accounts.mjs";
+import { encodeMessage } from "../lib/board.mjs";
+import { loadConfig } from "../lib/config.mjs";
+import { hederaClient } from "../lib/hedera.mjs";
+import { extractJson, mirrorTool, runWorker } from "../lib/llm.mjs";
+import { preview } from "../lib/redact.mjs";
+import { SECRET_NAMES, needSecret, readSecret } from "../lib/secrets.mjs";
+import { loadTeam } from "../lib/team.mjs";
+import { SYSTEM_PROMPT, compactAnswer, consensusTimestamp, score, taskPrompt, truthAt } from "../lib/verify.mjs";
+import { pay } from "./pay.mjs";
+
+const API_KEY = { anthropic: SECRET_NAMES.anthropic, gemini: SECRET_NAMES.gemini };
+
+async function post(client, topic, msg, out) {
+  let text;
+  try {
+    text = encodeMessage(msg);
+  } catch {
+    text = encodeMessage({ ...msg, answer: { truncated: true } });
+  }
+  const r = await client.submit(topic, text);
+  out(`  board #${r.sequence} ${msg.type}`);
+  return r;
+}
+
+export async function round({
+  config = loadConfig(),
+  out = console.log,
+  env = process.env,
+  home,
+  sdk,
+  fetchImpl = globalThis.fetch,
+  now = Date.now,
+  confirm,
+  noPay = false,
+  payImpl = pay,
+  openOptions,
+  runWorkerImpl = runWorker,
+} = {}) {
+  if (!config.board) throw new Error("Create the board first (board.mjs init)");
+  const team = loadTeam(config, home);
+  const reward = parseHbar(config.task.rewardHbar);
+  const client = await hederaClient({ operator: config.operator, keyText: needSecret(SECRET_NAMES.hedera, env), sdk });
+  const results = [];
+  try {
+    const t = Math.floor(now() / 1000);
+    const task = {
+      id: `t${t}`,
+      kind: config.task.kind,
+      account: config.task.account,
+      timestamp: consensusTimestamp(now() - 30_000),
+      reward: reward.toString(),
+      workers: team.map((w) => w.name),
+    };
+    out(`Task ${task.id}: balances of ${task.account} at ${task.timestamp} · reward ${formatHbar(reward)}`);
+    await post(client, config.board, { type: "task", ...task }, out);
+
+    for (const w of team) {
+      const key = readSecret(API_KEY[w.provider] ?? "", env);
+      const r = { worker: w, answer: null, error: null, model: w.model, usage: null, ms: 0 };
+      results.push(r);
+      if (!key) {
+        r.skipped = true;
+        r.error = `no ${w.provider} key`;
+        out(`\n${w.name}: skipped (${r.error})`);
+        continue;
+      }
+      out(`\n${w.name} (${w.provider} ${w.model}) working…`);
+      const started = now();
+      try {
+        const done = await runWorkerImpl(w.provider, {
+          key,
+          model: w.model,
+          system: SYSTEM_PROMPT,
+          prompt: taskPrompt(task),
+          tool: mirrorTool(config.mirror, fetchImpl),
+          fetchImpl,
+        });
+        r.model = done.model;
+        r.usage = done.usage;
+        r.answer = extractJson(done.text);
+        if (!r.answer) r.error = "no JSON in the answer";
+      } catch (e) {
+        r.error = preview(e?.message ?? String(e), 200);
+      }
+      r.ms = now() - started;
+      out(`  ${r.error ? `✗ ${r.error}` : "answered"} in ${(r.ms / 1000).toFixed(1)} s${r.usage ? ` · ${r.usage.toolCalls} tool calls · ${r.usage.input + r.usage.output} tokens` : ""}`);
+      await post(
+        client,
+        config.board,
+        {
+          type: "result",
+          task: task.id,
+          agent: w.name,
+          model: r.model,
+          answer: r.answer ? compactAnswer(r.answer) : { error: r.error },
+          ms: r.ms,
+          tokens: r.usage ? r.usage.input + r.usage.output : null,
+          tools: r.usage?.toolCalls ?? null,
+        },
+        out,
+      );
+    }
+
+    out("\nVerifier: reading the truth from the mirror node…");
+    const truth = await truthAt(config.mirror, task.account, task.timestamp, fetchImpl);
+    out(`  ${task.account}: ${truth.tokens.size} token balance(s) + HBAR`);
+    for (const r of results) {
+      if (r.skipped) continue;
+      r.measured = score(truth, r.answer);
+      r.passed = r.measured.score >= config.task.passScore;
+      out(`  ${r.worker.name}: ${r.measured.right}/${r.measured.items} right → score ${r.measured.score}${r.passed ? " ✓ earned" : " ✗ not earned"}`);
+      for (const w of r.measured.wrong.slice(0, 3)) out(`    - ${w}`);
+      await post(
+        client,
+        config.board,
+        { type: "score", task: task.id, agent: r.worker.name, score: r.measured.score, right: r.measured.right, items: r.measured.items, passed: r.passed },
+        out,
+      );
+    }
+
+    if (noPay) {
+      out("\n--no-pay: nothing paid.");
+    } else {
+      for (const r of results.filter((x) => x.passed)) {
+        out(`\nPaying ${r.worker.name} for ${task.id}`);
+        if (!r.worker.payout) {
+          out("  ✗ no payout account (team.mjs accounts)");
+          continue;
+        }
+        try {
+          const p = await payImpl({ mandate: config.verifier.mandate, to: r.worker.payout, tinybars: reward, confirm, out, openOptions });
+          if (p.ok) {
+            r.paid = p.result?.txId ?? true;
+            await post(
+              client,
+              config.board,
+              { type: "payment", task: task.id, agent: r.worker.name, to: r.worker.payout, tinybars: reward.toString(), via: config.verifier.mandate, txId: p.result?.txId ?? null },
+              out,
+            );
+          }
+        } catch (e) {
+          out(`  ✗ ${preview(e?.message ?? String(e), 300)}`);
+        }
+      }
+    }
+
+    out(`\nRound ${task.id} done:`);
+    for (const r of results) {
+      const s = r.measured ? `score ${r.measured.score}` : r.error;
+      out(`  ${r.worker.name.padEnd(14)} ${s}${r.paid ? ` · paid ${formatHbar(reward)}` : ""}`);
+    }
+    out(`  https://hashscan.io/testnet/topic/${config.board}`);
+    return { task, results };
+  } finally {
+    client.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  (async () => {
+    const args = process.argv.slice(2);
+    if (args.some((a) => a !== "--no-pay")) throw new Error("Usage: round.mjs [--no-pay]");
+    const noPay = args.includes("--no-pay");
+    if (!noPay && !process.stdin.isTTY) throw new Error("round.mjs needs a terminal to confirm payments (or --no-pay)");
+    const rl = noPay ? null : readline.createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      await round({ noPay, confirm: (q) => rl.question(q) });
+    } finally {
+      rl?.close();
+    }
+  })().catch((e) => {
+    console.error(`✗ ${preview(e?.message ?? String(e), 800)}`);
+    process.exitCode = 1;
+  });
+}

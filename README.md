@@ -21,6 +21,20 @@ node agents/tools/probe.mjs   # read-only: payment tools, agent keys, mandates a
 node agents/tools/pay.mjs --mandate NAME --to 0.0.X --hbar 0.1
 ```
 
+A round, from the box (`hagente correr` hands the API keys and the board key to that process only):
+
+```
+hagente correr agents/tools/team.mjs accounts     # once: a payout account per worker
+hagente correr agents/tools/round.mjs             # task → workers → measured scores → payments
+```
+
+1. The board publishes a task: every balance of the H10X Index testnet vault at a fixed consensus timestamp.
+2. Two workers do it, one on Claude and one on Gemini, each with a single tool that reads the mirror node.
+3. The verifier reads the truth from the mirror node and scores every answer: a measurement, not an opinion.
+4. Workers that passed are paid from the verifier's Agent Accounts mandate, inside its limits.
+
+Every step is a message on the board, so anyone can audit the round.
+
 The board is one HCS topic (JSON messages, v1) where tasks, results, scores and payments are published. Only the
 board account can write to it; anyone can read it from the mirror node:
 
@@ -49,6 +63,9 @@ Every account listed here is controlled by the H10X team. Payments between them 
 | 0.0.11542623 | Team wallet (HashPack) |
 | 0.0.11427919 | Team wallet (H10X Wallet) |
 | 0.0.11696126 | H10X Agents board account: pays HCS fees, only writer of the board topic |
+| 0.0.11716719 | The board topic (HCS) |
+| 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
+| 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |
 
 Agent accounts, topics and contracts will be added here as they are created.
 

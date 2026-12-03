@@ -2,5 +2,28 @@
   "network": "testnet",
   "mirror": "https://testnet.mirrornode.hedera.com",
   "operator": "0.0.11696126",
-  "board": null
+  "board": "0.0.11716719",
+  "verifier": {
+    "mandate": "Verifier-A"
+  },
+  "task": {
+    "kind": "vault-balances",
+    "account": "0.0.10872949",
+    "rewardHbar": "0.1",
+    "passScore": 0.9
+  },
+  "workers": [
+    {
+      "name": "Worker-Claude",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "payout": null
+    },
+    {
+      "name": "Worker-Gemini",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash",
+      "payout": null
+    }
+  ]
 }
