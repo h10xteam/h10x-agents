@@ -17,13 +17,15 @@
       "name": "Worker-Claude",
       "provider": "anthropic",
       "model": "claude-haiku-5-5",
-      "payout": "0.0.11716814"
+      "payout": "0.0.11716814",
+      "agentId": "214"
     },
     {
       "name": "Worker-Gemini",
       "provider": "gemini",
       "model": "gemini-3.5-flash",
-      "payout": "0.0.11716815"
+      "payout": "0.0.11716815",
+      "agentId": "215"
     }
   ],
   "autopay": {

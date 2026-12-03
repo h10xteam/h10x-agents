@@ -87,6 +87,7 @@ Every account listed here is controlled by the H10X team. Payments between them 
 | 0.0.11696126 | H10X Agents board account: pays HCS fees, only writer of the board topic |
 | 0.0.11716719 | The board topic (HCS) |
 | 0.0.11716814 · 0.0.11716815 | Payout accounts of Worker-Claude · Worker-Gemini, created by the board account |
+| ERC-8004 agents 214 · 215 | Worker-Claude · Worker-Gemini in the Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e` (Hedera testnet), owned by their payout accounts |
 | 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
 | 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |
 
