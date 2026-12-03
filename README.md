@@ -163,7 +163,7 @@ Every account here is controlled by the H10X team. Payments between them are tes
 | 0.0.11696126 | Board account: pays HCS fees, only writer of the board, gives the ERC-8004 feedback |
 | 0.0.11716719 | The board topic (HCS) |
 | 0.0.11716814 | Worker-Claude (Claude Haiku), created by the board account with 1 HBAR · ERC-8004 agent 214 |
-| Worker-Sonnet | Worker on Claude Sonnet, created by the board account with 1 HBAR (account and agent id below once created) |
+| 0.0.11718381 | Worker-Sonnet (Claude Sonnet), created by the board account with 1 HBAR · ERC-8004 agent 220 |
 | 0.0.11716815 | Worker-Gemini, retired · ERC-8004 agent 215 |
 | ERC-8004 registry | Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e` on Hedera testnet; each agent identity is owned by the worker's own account |
 | Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |

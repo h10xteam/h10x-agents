@@ -24,7 +24,8 @@
       "name": "Worker-Sonnet",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
-      "payout": null
+      "payout": "0.0.11718381",
+      "agentId": "220"
     }
   ],
   "autopay": {
