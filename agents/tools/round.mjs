@@ -212,6 +212,32 @@ export async function round({
       }
     }
 
+    // The agent company: the manager shares part of its reward with the worker whose answer confirmed its own,
+    // paid by the manager's hire (its sub-mandate), from what the manager earned
+    const so = config.company?.secondOpinion;
+    if (!noPay && so) {
+      const mgr = results.find((r) => r.worker.name === so.manager);
+      const peer = results.find((r) => r.worker.name === so.to);
+      const same = (a, b) => JSON.stringify(compactAnswer(a)) === JSON.stringify(compactAnswer(b));
+      if (mgr?.paid && peer?.passed && peer.worker.payout && same(mgr.answer, peer.answer)) {
+        const fee = (reward * BigInt(Math.round(Number(so.share) * 100))) / 100n;
+        out(`\n${so.manager} pays ${so.to} ${formatHbar(fee)} for confirming its answer, through ${so.via}`);
+        try {
+          const p = await payImpl({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, openOptions, auto: auto ? { maxTinybars: fee } : null });
+          if (p.ok) {
+            await post(
+              client,
+              config.board,
+              { type: "company", manager: so.manager, action: "second-opinion", agent: so.via, to: so.to, task: task.id, tinybars: fee.toString(), txId: p.result?.txId ?? null },
+              out,
+            );
+          }
+        } catch (e) {
+          out(`  ✗ ${preview(e?.message ?? String(e), 300)}`);
+        }
+      }
+    }
+
     out(`\nRound ${task.id} done:`);
     for (const r of results) {
       const s = r.measured ? `score ${r.measured.score}` : r.error;

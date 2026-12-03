@@ -24,6 +24,7 @@ function companyLine(c) {
   if (c.action === "hire") return `<span>Hired <b>${esc(c.agent)}</b> · may give it up to ${lim(c.cap)}</span>`;
   if (c.action === "mandate" && c.verdict === "signed") return `<span>✓ Signed a mandate: ${esc(lim(c.limits?.[0]))}</span>`;
   if (c.action === "mandate" && c.verdict === "refused") return `<span class="ko-text">✗ Refused a mandate over its leash</span>`;
+  if (c.action === "second-opinion") return `<span>✓ Paid ${esc(c.to)} ${hbar(Number(c.tinybars))} for confirming its answer, through ${esc(c.agent)}</span>`;
   if (c.action === "allowance") return `<span>${c.verdict === "signed" ? "✓ Approved" : "✗ Refused"} an allowance to Agent Accounts</span>`;
   return "";
 }

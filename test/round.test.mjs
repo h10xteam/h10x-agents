@@ -212,3 +212,36 @@ test("round --auto: pays without asking, inside the per-round and per-day autopa
   assert.equal(spentToday(home, "2026-12-03"), 20_000_000n);
   assert.equal(spentToday(home, "2026-12-04"), 0n, "a new day starts from zero");
 });
+
+test("second opinion: the manager pays the worker that confirmed its answer, through its hire, only when both agree", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const cfg = {
+    ...config,
+    workers: config.workers.map((w) => ({ ...w, payout: w.payout ?? "0.0.9002" })),
+    company: { secondOpinion: { manager: "Worker-Claude", via: "Scout-1", to: "Worker-Gemini", share: 0.2 } },
+  };
+  const run = async (answers) => {
+    const paid = [];
+    const sdk = fakeSdk();
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key", "gemini-key"]), home, sdk, fetchImpl, auto: true,
+      runWorkerImpl: async (provider) => ({ text: answers[provider], usage: null }),
+      payImpl: async (a) => (paid.push(a), { ok: true, result: { txId: `0.0.1@${paid.length}.0` } }),
+      out: () => {},
+    });
+    return { paid, board: sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message)) };
+  };
+  const agree = await run({ anthropic: good, gemini: good });
+  assert.deepEqual(agree.paid.map((p) => [p.mandate, p.to, p.tinybars]), [
+    ["Verifier-A", "0.0.9001", 10_000_000n],
+    ["Verifier-A", "0.0.9002", 10_000_000n],
+    ["Scout-1", "0.0.9002", 2_000_000n],
+  ]);
+  assert.deepEqual(agree.paid[2].auto, { maxTinybars: 2_000_000n });
+  const so = agree.board.find((m) => m.action === "second-opinion");
+  assert.deepEqual([so.manager, so.agent, so.to, so.tinybars, so.txId], ["Worker-Claude", "Scout-1", "Worker-Gemini", "2000000", "0.0.1@3.0"]);
+  const disagree = await run({ anthropic: good, gemini: '{"hbar":"1234","tokens":[]}' });
+  assert.ok(!disagree.paid.some((p) => p.mandate === "Scout-1"), "no fee when the answers differ");
+});

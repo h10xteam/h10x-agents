@@ -37,6 +37,12 @@
     "projectId": "7fb8274deda9e56e30a8d960d719cb54"
   },
   "company": {
-    "subFraction": 0.5
+    "subFraction": 0.5,
+    "secondOpinion": {
+      "manager": "Worker-Claude",
+      "via": "Scout-1",
+      "to": "Worker-Gemini",
+      "share": 0.2
+    }
   }
 }

@@ -72,6 +72,10 @@ decides every request by the company rule: a mandate (or an HBAR allowance to Ag
 signed by the agent itself; above it, refused; anything else is shown in full to a human. What it signs or refuses
 is published on the board.
 
+In every round the company works on its own: when Worker-Claude is paid and Worker-Gemini reached the same answer,
+Worker-Claude pays Worker-Gemini 20% of its reward for the second opinion. The payment is made by Scout-1, Worker-Claude's
+hire, from Worker-Claude's account, inside the mandate Worker-Claude signed for it.
+
 The board is one HCS topic (JSON messages, v1) where tasks, results, scores and payments are published. Only the
 board account can write to it; anyone can read it from the mirror node:
 
@@ -102,6 +106,7 @@ Every account listed here is controlled by the H10X team. Payments between them 
 | 0.0.11696126 | H10X Agents board account: pays HCS fees, only writer of the board topic |
 | 0.0.11716719 | The board topic (HCS) |
 | 0.0.11716814 · 0.0.11716815 | Payout accounts of Worker-Claude · Worker-Gemini, created by the board account |
+| Scout-1 | Agent hired by Worker-Claude: its mandate is owned and paid by 0.0.11716814 (Worker-Claude) and was signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 to cover network fees. |
 | ERC-8004 agents 214 · 215 | Worker-Claude · Worker-Gemini in the Identity Registry `0x8004A818BFB912233c491871b3d84c89A494BD9e` (Hedera testnet), owned by their payout accounts |
 | 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
 | 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |
