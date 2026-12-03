@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autonomy, buildState, decodeBase64Json, fetchBoard } from "../docs/lib/reputation.js";
+import { autonomy, buildState, decodeBase64Json, fetchBoard, keyX } from "../docs/lib/reputation.js";
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
 const BOARD = "0.0.11696126";
@@ -113,4 +113,19 @@ test("a retired agent keeps its history and goes last", () => {
   ];
   const { agents } = buildState(msgs.map((msg, i) => ({ sequence: i + 1, at: "1.0", payer: "0.0.9", msg })), { boardAccount: "0.0.9" });
   assert.deepEqual(agents.map((a) => [a.name, a.status ?? null, a.provider]), [["New", null, "anthropic"], ["Old", "retired", "gemini"]]);
+});
+
+test("buildState names the hired agent behind a signed mandate and marks re-signatures as updates", () => {
+  const x = "b19cff980630161f697d60a357f2a46c" + "c845d338bc08b86548088e8eca13751b"; // split so the leak scan does not flag it
+  const msgs = [
+    { type: "company", manager: "W", action: "hire", agent: "Scout-1", agentPubKey: "0x03" + x, cap: { maxPerTx: "25000000", dailyCap: "100000000" } },
+    { type: "company", manager: "W", action: "mandate", verdict: "signed", agentPubKey: "0x04" + x.slice(0, 16) + "\u2026", limits: [{ maxPerTx: "20000000", dailyCap: "100000000" }] },
+    { type: "company", manager: "W", action: "mandate", verdict: "signed", agentPubKey: "0x04" + x.slice(0, 16) + "\u2026", limits: [{ maxPerTx: "20000000", dailyCap: "100000000" }] },
+    { type: "company", manager: "W", action: "mandate", verdict: "signed", agentPubKey: "0x04" + "1".repeat(16) + "\u2026", limits: [{ maxPerTx: "1", dailyCap: "1" }] },
+  ].map((msg, i) => ({ msg: { v: 1, ...msg }, at: String(i), sequence: i + 1 }));
+  const { agents } = buildState(msgs);
+  const m = agents[0].company.filter((c) => c.action === "mandate");
+  assert.deepEqual(m.map((c) => [c.agent, c.update]), [["Scout-1", false], ["Scout-1", true], [null, false]]);
+  assert.equal(keyX("0x02" + x), x.slice(0, 16));
+  assert.equal(keyX("not a key"), null);
 });

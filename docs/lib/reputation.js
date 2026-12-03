@@ -57,7 +57,7 @@ export function buildState(messages, { boardAccount } = {}) {
       for (const k of ["provider", "model", "payout", "status", "reason"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
-      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null });
+      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey) });
     } else if (msg.type === "task" && msg.id) {
       tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {
@@ -77,6 +77,17 @@ export function buildState(messages, { boardAccount } = {}) {
     }
   }
   for (const a of agents.values()) {
+    // A mandate names its agent only by public key: match it to the hire (same X coordinate), and mark re-signatures.
+    const hired = new Map();
+    const signed = new Set();
+    for (const c of a.company) {
+      if (c.action === "hire" && c.keyX) hired.set(c.keyX, c.agent);
+      if (c.action === "mandate" && c.verdict === "signed") {
+        if (!c.agent && c.keyX) c.agent = hired.get(c.keyX) ?? null;
+        c.update = !!c.keyX && signed.has(c.keyX);
+        if (c.keyX) signed.add(c.keyX);
+      }
+    }
     const scores = a.rounds.map((r) => r.score);
     const timed = a.rounds.filter((r) => typeof r.ms === "number");
     const counted = a.rounds.filter((r) => typeof r.tokens === "number");
@@ -87,6 +98,12 @@ export function buildState(messages, { boardAccount } = {}) {
   }
   const order = (a) => (a.status === "retired" ? 1 : 0);
   return { agents: [...agents.values()].sort((x, y) => order(x) - order(y)), tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)) };
+}
+
+// First 16 hex digits of a secp256k1 public key's X coordinate, compressed (0x02/0x03…) or not (0x04…), even if cut short.
+export function keyX(pub) {
+  const m = /^0x0[234]([0-9a-f]{16})/i.exec(String(pub ?? ""));
+  return m ? m[1].toLowerCase() : null;
 }
 
 export function decodeBase64Json(b64) {
