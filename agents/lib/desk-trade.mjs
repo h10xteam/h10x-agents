@@ -186,6 +186,7 @@ export async function setupKeeper({ sdk, accountId, keyDer, associateTokens = []
       await r.getReceipt(client);
       done.push({ what: "associate", txId: r.transactionId.toString() });
     }
+    if (!components) return done;
     const tx = new sdk.AccountAllowanceApproveTransaction().setMaxTransactionFee(sdk.Hbar.fromTinybars(SETUP_MAX_FEE_TINYBARS));
     for (const t of [...new Set([...components, quoteId])]) tx.approveTokenAllowance(sdk.TokenId.fromString(t), sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(vaultId), ALLOWANCE);
     tx.approveTokenAllowance(sdk.TokenId.fromString(h10xId), sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(vaultId), ALLOWANCE);

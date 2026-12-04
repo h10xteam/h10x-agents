@@ -122,7 +122,7 @@ Since 4 December the agents also work on the H10X Index testnet vault itself. Ev
 | Job | Probation | Trusted | Proven |
 | --- | --- | --- | --- |
 | Rebalancer | on paper | up to 0.10% of the index per trade | up to 0.25% |
-| Keeper | on paper | up to 10 H10X per operation | up to 25 H10X |
+| Keeper | on paper | up to 20 H10X per operation | up to 40 H10X |
 
 Each job keeps its own record with the same thresholds as the spending leash, so a new job starts on paper even for an
 agent that is Proven elsewhere. The scores reward what a careful desk would do:

@@ -25,7 +25,7 @@ export const SEL = {
   quoteExactInput: "cdca1753",
 };
 
-export const DEFAULT_LADDER = [1, 5, 10, 25]; // H10X shares quoted for the keeper
+export const DEFAULT_LADDER = [1, 5, 10, 20, 40]; // H10X shares quoted for the keeper
 const BPS = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const r2 = (x) => Math.round(x * 100) / 100;

@@ -101,6 +101,9 @@ test("keeper setup: associates only what is missing and approves the vault and t
   assert.equal(assoc.maxFee, "3000000000 tinybars", "a fee ceiling high enough for ten associations");
   const list = sdk.sent.find((s) => s.kind === "allowances").list.map(([t, , spender]) => `${t}>${spender}`);
   assert.deepEqual(list, ["0.0.1>0.0.10872949", "0.0.2>0.0.10872949", "0.0.3>0.0.10872949", "0.0.99>0.0.10872949", "0.0.99>0.0.1414040", "0.0.1>0.0.1414040"]);
+  const again = fakeSdk();
+  await setupKeeper({ sdk: again, accountId: "0.0.9002", keyDer: "der-secret-2", associateTokens: [], components: null, vaultId: "0.0.10872949", routerV2Id: "0.0.1414040", quoteId: "0.0.1", h10xId: "0.0.99" });
+  assert.deepEqual(again.sent, [], "approvals already in place: nothing is sent (each costs about 1 HBAR)");
   const snap = await snapWith();
   const all = Object.fromEntries([...snap.components.map((c) => [`${c.id}>0.0.10872949`, "1"]), ["0.0.10872951>0.0.10872949", "1"], ["0.0.10754526>0.0.1414040", "1"], ["0.0.10872951>0.0.1414040", "1"]]);
   assert.equal(keeperReady(snap, all).ok, true);

@@ -345,7 +345,7 @@ export async function deskRound({
 
 // Once, for the keeper: associate the basket and H10X, approve the vault and the V2 router, and optionally redeem
 // some H10X into components to issue from later.
-export async function keeperSetup({ config = loadConfig(), out = console.log, home, sdk, fetchImpl = globalThis.fetch, redeem = 0, readKey = (file) => fs.readFileSync(file, "utf8").trim(), now = Date.now } = {}) {
+export async function keeperSetup({ config = loadConfig(), out = console.log, home, sdk, fetchImpl = globalThis.fetch, redeem = 0, readKey = (file) => fs.readFileSync(file, "utf8").trim(), now = Date.now, settleMs = 8_000 } = {}) {
   const desk = config.desk;
   const w = loadTeam(config, home).find((x) => x.name === desk.keeper);
   if (!w?.keyFile || !w.payout || !w.evmAddress) throw new Error(`${desk.keeper}: no account or key`);
@@ -355,9 +355,15 @@ export async function keeperSetup({ config = loadConfig(), out = console.log, ho
   const held = await inventoryOf(config.mirror, w.payout, fetchImpl);
   const tokens = [...snap.components.map((c) => c.id), snap.h10x.id];
   const missing = tokens.filter((t) => held[t] === undefined);
-  out(`${w.name} (${w.payout}): ${missing.length ? `associating ${missing.length} token(s)` : "basket already associated"}, approving the vault and the V2 router…`);
-  const done = await setupKeeper({ sdk: S, accountId: w.payout, keyDer: readKey(w.keyFile), associateTokens: missing, components: snap.components.map((c) => c.id), vaultId: snap.vault.id, routerV2Id: idOfEvm(snap.vault.routerV2), quoteId: snap.quote.id, h10xId: snap.h10x.id });
-  for (const d of done) out(`  ✓ ${d.what} · ${d.txId}`);
+  // Approvals cost about 1 HBAR each on testnet: only when some are missing
+  const approved = keeperReady(snap, await allowancesOf(config.mirror, w.payout, fetchImpl)).ok;
+  if (missing.length || !approved) {
+    out(`${w.name} (${w.payout}): ${missing.length ? `associating ${missing.length} token(s)` : "basket already associated"}${approved ? "" : ", approving the vault and the V2 router"}…`);
+    const done = await setupKeeper({ sdk: S, accountId: w.payout, keyDer: readKey(w.keyFile), associateTokens: missing, components: approved ? null : snap.components.map((c) => c.id), vaultId: snap.vault.id, routerV2Id: idOfEvm(snap.vault.routerV2), quoteId: snap.quote.id, h10xId: snap.h10x.id });
+    for (const d of done) out(`  ✓ ${d.what} · ${d.txId}`);
+  } else {
+    out(`${w.name} (${w.payout}): basket associated and approvals in place`);
+  }
   if (redeem > 0) {
     const shares = BigInt(Math.round(redeem * 10 ** snap.h10x.decimals));
     const have = BigInt((await inventoryOf(config.mirror, w.payout, fetchImpl))[snap.h10x.id] ?? 0);
@@ -367,6 +373,8 @@ export async function keeperSetup({ config = loadConfig(), out = console.log, ho
     const r = await sendCall({ sdk: S, accountId: w.payout, keyDer: readKey(w.keyFile), step });
     out(`  ${r.ok ? "✓" : "✗"} redeem ${redeem} H10X into components · ${r.status} · ${r.txId}`);
   }
+  out("  (waiting for the mirror node…)");
+  await new Promise((r) => setTimeout(r, settleMs));
   await printInventory({ config, out, fetchImpl, snap, w });
 }
 

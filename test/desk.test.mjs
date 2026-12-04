@@ -47,7 +47,7 @@ test("readDesk on the chain's answers of 4 Dec 2026: NAV, premium, weights, dist
   near(bySymbol(s, "tBONZO").devBps, -365, 1, "tBONZO deviation");
   near(bySymbol(s, "tWBTC").devBps, 296, 1, "tWBTC deviation");
   near(bySymbol(s, "tWHBAR").weightBps, 2328, 1, "tWHBAR weight");
-  assert.equal(s.keeper.ladder.length, 4);
+  assert.equal(s.keeper.ladder.length, 5);
   const sum = deskSummary(s);
   assert.deepEqual(sum.w.tBONZO, [686, 1051]);
   assert.ok(encodeMessage({ type: "desk", id: "d1796282400", ...sum, rebalancer: "0.0.10762876", code: "a".repeat(40) }).length < 1024);
@@ -74,12 +74,12 @@ test("rebalance quotes: one hop through the quote token is cheaper than two; the
 test("keeper ladder: at a +1.7% premium issuing and selling pays at size, buying and redeeming does not", async () => {
   const s = await snapNow();
   const rows = keeperRows(s, 0.7);
-  const r25 = rows.find((r) => r.shares === 25);
+  const r20 = rows.find((r) => r.shares === 20);
   const r1 = rows.find((r) => r.shares === 1);
-  assert.ok(r25.issueEdge > 0, `25 H10X issue edge ${r25.issueEdge}`);
+  assert.ok(r20.issueEdge > 0, `20 H10X issue edge ${r20.issueEdge}`);
   assert.ok(r1.issueEdge < 0, "one H10X does not cover the gas");
   assert.ok(rows.every((r) => r.redeemEdge < 0));
-  assert.equal(bestKeeper(s, 25, 0.7).action, "issue_and_sell");
+  assert.equal(bestKeeper(s, 40, 0.7).action, "issue_and_sell");
   assert.equal(bestKeeper(s, 1, 0.7).action, "hold");
 });
 
@@ -126,7 +126,7 @@ test("desk levels: a new job starts on paper; good scores earn real trades, a fa
   const t = deskAutonomy([1, 0.9, 0.95], "keeper");
   assert.equal(t.name, "Trusted");
   assert.equal(t.paper, false);
-  assert.equal(t.limit.maxShares, 10);
+  assert.equal(t.limit.maxShares, 20);
   assert.equal(deskAutonomy([1, 1, 1, 1, 1, 1, 1, 1], "rebalance").limit.maxNavBps, 25);
   assert.equal(deskAutonomy([1, 1, 1, 0.2], "rebalance").paper, true);
 });
@@ -154,10 +154,10 @@ test("the desk prompt gives the numbers, the agent's limits and the reply format
   const p = deskPrompt(s, { agent: "Worker-Claude", rebalance: deskAutonomy([], "rebalance"), keeper: deskAutonomy([], "keeper"), gasQ: 0.7 });
   assert.match(p, /NAV 10\.72\d\d tWHBAR per H10X/);
   assert.match(p, /Your limit: 274 tWHBAR per trade \(Probation: on paper/);
-  assert.match(p, /Your limit: 10 H10X \(Probation: on paper/);
+  assert.match(p, /Your limit: 20 H10X \(Probation: on paper/);
   assert.match(p, /sell tWHBAR → buy tBONZO \(1 hop/);
   assert.match(p, /"keeper":\{"action":"issue_and_sell, buy_and_redeem or hold"/);
-  assert.ok(!/25 H10X:/.test(p), "only the sizes within its limit");
+  assert.ok(!/40 H10X:/.test(p), "only the sizes within its limit");
   assert.match(DESK_SYSTEM, /holding is a valid decision/);
 });
 
@@ -172,7 +172,7 @@ test("a desk round: the desk, each agent's decisions and their scores go on the 
   const sdk = fakeSdk();
   const lines = [];
   const replies = {
-    "claude-haiku-5-5": { rebalance: { action: "trade", sell: "tWHBAR", buy: "tBONZO", value: 270, maxSlippageBps: 50, why: "one hop, the biggest gap" }, keeper: { action: "issue_and_sell", shares: 10, maxSlippageBps: 50, why: "premium above fees and gas" } },
+    "claude-haiku-5-5": { rebalance: { action: "trade", sell: "tWHBAR", buy: "tBONZO", value: 270, maxSlippageBps: 50, why: "one hop, the biggest gap" }, keeper: { action: "issue_and_sell", shares: 20, maxSlippageBps: 50, why: "premium above fees and gas" } },
     "claude-sonnet-5-5": { rebalance: { action: "hold", why: "too costly" }, keeper: { action: "buy_and_redeem", shares: 10, maxSlippageBps: 50, why: "?" } },
   };
   const fetchImpl = async (url, init) => {

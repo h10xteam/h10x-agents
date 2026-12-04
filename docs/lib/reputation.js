@@ -45,10 +45,10 @@ export function autonomy(scores) {
 // The desk: two jobs on the H10X Index testnet vault, each with its own record. Same thresholds as the leash, but a
 // new job starts from nothing: on Probation an agent's decisions are only on paper; real trades come with the level.
 //   Rebalancer  Trusted: up to 0.10% of the index per trade · Proven: up to 0.25%
-//   Keeper      Trusted: up to 10 H10X per operation        · Proven: up to 25 H10X
+//   Keeper      Trusted: up to 20 H10X per operation        · Proven: up to 40 H10X
 export const DESK_JOBS = {
   rebalance: { label: "Rebalancer", limits: [null, { maxNavBps: 10 }, { maxNavBps: 25 }] },
-  keeper: { label: "Keeper", limits: [null, { maxShares: 10 }, { maxShares: 25 }] },
+  keeper: { label: "Keeper", limits: [null, { maxShares: 20 }, { maxShares: 40 }] },
 };
 
 export function deskAutonomy(scores, job) {

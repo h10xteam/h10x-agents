@@ -54,7 +54,7 @@
     "quoterV2": "0.0.1390002",
     "rebalancer": "Worker-Claude",
     "keeper": "Worker-Sonnet",
-    "gasHbar": { "rebalance": 1.6, "keeper": 0.7 },
+    "gasHbar": { "rebalance": 2.3, "keeper": 0.9 },
     "trade": true,
     "minScoreToTrade": 0.6,
     "dailyTrades": { "rebalance": 6, "keeper": 8 },
