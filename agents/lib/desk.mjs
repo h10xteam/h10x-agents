@@ -16,6 +16,7 @@ export const SEL = {
   issuancePaused: "c691af92",
   rebalancer: "01d22ccd",
   routerV1: "714981e0",
+  routerV2: "502f7446",
   factory: "c45a0155",
   getPair: "e6a43905",
   getReserves: "0902f1ac",
@@ -95,6 +96,7 @@ export async function readDesk({ mirror, desk, fetchImpl = globalThis.fetch, cal
   const routerV1 = addressOf((await view(SEL.routerV1))[0]);
   const factory = addressOf((await view(SEL.factory, routerV1))[0]);
   vault.routerV1 = routerV1;
+  vault.routerV2 = addressOf((await view(SEL.routerV2))[0]);
 
   const quoteInfo = await tokenInfo(desk.quote, desk, mirror, fetchImpl);
   const h10xInfo = await tokenInfo(desk.h10x, desk, mirror, fetchImpl);

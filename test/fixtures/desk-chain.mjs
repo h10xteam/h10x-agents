@@ -34,11 +34,11 @@ const FACTORY = "0x00000000000000000000000000000000000026e7";
 const QUOTER = "0x00000000000000000000000000000000001535b2";
 const w = (h) => strip(h).padStart(64, "0");
 
-const BASKET =
-  "0x" +
-  ["60", "1a0", "2e0", "9", "a419de", "a42c5f", "a419df", "a42c60", "a419e6", "a419e0", "a419e5", "a419e3", "a42c63",
-    "9", "846", "629", "41b", "41b", "41b", "41b", "41b", "20d", "20d",
-    "9", "5cd1a85243f", "44969c", "2bf901d776", "5a9410b", "23f28fca008e", "ca2fe7a59910", "65a65022f134", "2b05872f04", "21b9294f30805"].map(w).join("");
+export const TOKENS = ["a419de", "a42c5f", "a419df", "a42c60", "a419e6", "a419e0", "a419e5", "a419e3", "a42c63"];
+export const BALANCES = ["5cd1a85243f", "44969c", "2bf901d776", "5a9410b", "23f28fca008e", "ca2fe7a59910", "65a65022f134", "2b05872f04", "21b9294f30805"].map((h) => BigInt("0x" + h));
+const SUPPLY = BigInt("0x25304fa484f");
+const basketHex = (balances) =>
+  "0x" + ["60", "1a0", "2e0", "9", ...TOKENS, "9", "846", "629", "41b", "41b", "41b", "41b", "41b", "20d", "20d", "9", ...balances.map((b) => b.toString(16))].map(w).join("");
 
 // pair per component (getPair(component, tWHBAR)) and its reserves (token0 = tWHBAR, the lower address)
 const PAIRS = {
@@ -58,7 +58,18 @@ const SLOT0 = "0x" + [SQRT_PRICE_X96.toString(16), "f".repeat(58) + "ffa2ab", "0
 // tWHBAR raw per H10X raw in the V2 pool (H10X is token1): 1 / (sqrtP/2^96)^2
 const POOL_PRICE = 1 / (Number(SQRT_PRICE_X96) / 2 ** 96) ** 2;
 
-export function chainCall({ reserves = PAIRS, poolPrice = POOL_PRICE, calls = [] } = {}) {
+const W = "a419de";
+function v1(amountIn, rIn, rOut) {
+  const a = amountIn * 997n;
+  return (a * rOut) / (rIn * 1000n + a);
+}
+
+export function chainCall({ reserves = PAIRS, poolPrice = POOL_PRICE, calls = [], rebalancer = "a43a7c", balances = BALANCES } = {}) {
+  const BASKET = basketHex(balances);
+  const reservesOf = (token) => {
+    const p = reserves[token];
+    return { rW: BigInt("0x" + p[1]), rC: BigInt("0x" + p[2]) };
+  };
   return async (to, data) => {
     const t = strip(to).toLowerCase().padStart(40, "0");
     const d = strip(data).toLowerCase();
@@ -66,11 +77,34 @@ export function chainCall({ reserves = PAIRS, poolPrice = POOL_PRICE, calls = []
     calls.push({ to: t, sel });
     const at = (addr) => t === strip(addr).toLowerCase();
     if (at(VAULT)) {
-      const v = { cd6ef2b0: BASKET, "18160ddd": "25304fa484f", "97c8bcc1": "32", "09f6442c": "32", "4656988b": "7d0", dd64d24d: "d", c691af92: "0", "01d22ccd": "a43a7c", "714981e0": "4b40" }[sel];
+      if (sel === "092118e2" || sel === "2711be44") {
+        const shares = BigInt("0x" + d.slice(8, 72));
+        const fee = (shares * 50n) / 10000n;
+        if (sel === "092118e2") {
+          const need = balances.map((b) => (b * shares + SUPPLY - 1n) / SUPPLY);
+          return "0x" + w("40") + w((shares - fee).toString(16)) + w("9") + need.map((x) => w(x.toString(16))).join("");
+        }
+        const outs = balances.map((b) => (b * (shares - fee)) / SUPPLY);
+        return "0x" + w("20") + w("9") + outs.map((x) => w(x.toString(16))).join("");
+      }
+      const v = { cd6ef2b0: BASKET, "18160ddd": "25304fa484f", "97c8bcc1": "32", "09f6442c": "32", "4656988b": "7d0", dd64d24d: "d", c691af92: "0", "01d22ccd": rebalancer, "714981e0": "4b40", "502f7446": "159398" }[sel];
       if (v === undefined) throw new Error(`vault: unexpected call ${sel}`);
       return v.startsWith("0x") ? v : "0x" + w(v);
     }
     if (at(ROUTER) && sel === "c45a0155") return "0x" + w("26e7");
+    if (at(ROUTER) && sel === "d06ca61f") {
+      const amountIn = BigInt("0x" + d.slice(8, 72));
+      const n = Number(BigInt("0x" + d.slice(136, 200)));
+      const path = Array.from({ length: n }, (_, i) => d.slice(200 + i * 64, 264 + i * 64).replace(/^0+/, ""));
+      const amounts = [amountIn];
+      for (let i = 0; i + 1 < path.length; i++) {
+        const [a, b] = [path[i], path[i + 1]];
+        const x = amounts.at(-1);
+        if (a === W) { const r = reservesOf(b); amounts.push(v1(x, r.rW, r.rC)); }
+        else { const r = reservesOf(a); amounts.push(v1(x, r.rC, r.rW)); }
+      }
+      return "0x" + w("20") + w(amounts.length.toString(16)) + amounts.map((x) => w(x.toString(16))).join("");
+    }
     if (at(FACTORY) && sel === "e6a43905") {
       const token = d.slice(8, 72).replace(/^0+/, "");
       const p = reserves[token];

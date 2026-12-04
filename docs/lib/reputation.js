@@ -89,7 +89,12 @@ export function buildState(messages, { boardAccount } = {}) {
       const r = (desks.get(msg.desk).agents[msg.agent] ??= { agent: msg.agent, trades: [] });
       if (msg.type === "decision") Object.assign(r, { model: msg.model ?? null, rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null, ms: msg.ms ?? null, tokens: msg.tokens ?? null, error: msg.error ?? null });
       if (msg.type === "desk-score") Object.assign(r, { scores: { rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null } });
-      if (msg.type === "trade") r.trades.push({ job: msg.job, txId: msg.txId ?? null, confirmed: msg.confirmed ?? null, before: msg.before ?? null, after: msg.after ?? null, got: msg.got ?? null, note: msg.note ?? null });
+      if (msg.type === "trade") {
+        r.trades.push({
+          job: msg.job, action: msg.action ?? null, sell: msg.sell ?? null, buy: msg.buy ?? null, shares: msg.shares ?? null, edge: msg.edge ?? null,
+          txId: msg.txId ?? null, confirmed: msg.confirmed === true, before: msg.before ?? null, after: msg.after ?? null, note: msg.note ?? null,
+        });
+      }
     } else if (msg.type === "task" && msg.id) {
       tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], code: /^[0-9a-f]{40}$/.test(msg.code ?? "") ? msg.code : null, results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {

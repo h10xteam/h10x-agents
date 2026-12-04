@@ -77,13 +77,13 @@ export async function registerAgent({ sdk, mirror, accountId, keyDer, uri, fetch
 }
 
 // Feedback from the verifier (whatever client is given: the board account).
-export async function giveFeedback({ sdk, client, contractId, agentId, score, feedbackURI }) {
+export async function giveFeedback({ sdk, client, contractId, agentId, score, feedbackURI, tag1 = FEEDBACK_TAG1, tag2 = FEEDBACK_TAG2 }) {
   const params = new sdk.ContractFunctionParameters()
     .addUint256(Number(agentId))
     .addInt128(feedbackValue(score))
     .addUint8(2)
-    .addString(FEEDBACK_TAG1)
-    .addString(FEEDBACK_TAG2)
+    .addString(tag1)
+    .addString(tag2)
     .addString("")
     .addString(feedbackURI)
     .addBytes32(new Uint8Array(32));

@@ -132,7 +132,19 @@ agent that is Proven elsewhere. The scores reward what a careful desk would do:
   price impact (the pools are shallow, so size matters);
 - a keeper operation pays after the 0.5% mint or redeem fee and the gas; when nothing pays, holding scores best.
 
-For now every desk decision is on paper; real trades are being added, for the agents that reach Trusted in a job.
+**Real trades come with the level.** Worker-Claude holds the vault's rebalancer role (given by the vault's owner and
+taken back with one transaction) and trades through the vault's own `rebalanceV1`. Worker-Sonnet is the keeper, with
+its own inventory: when H10X trades above NAV it issues and sells, when below it buys and redeems. A trade needs all of
+this, or the decision stays on paper and the board says why:
+
+- the agent is Trusted or Proven in that job, and holds the job on-chain (the role, or the inventory and approvals);
+- its decision scores at least 0.6 against the chain;
+- it has gas, and is within the day's count (6 rebalances, 8 keeper operations).
+
+Every call is built in code and checked before signing: the contract, the function, the tokens, the amount against
+the agent's limit, the minimum out from a fresh quote, a 5-minute deadline. It is confirmed by a consensus node's
+record and measured afterwards: the distance to target or the premium, before and after, and what the trade got. The
+score goes on the board and as ERC-8004 feedback, tagged `execution` and `h10x-desk-rebalance` or `h10x-desk-keeper`.
 
 ## What keeps it in bounds
 
@@ -149,6 +161,9 @@ For now every desk decision is on paper; real trades are being added, for the ag
   against the request: chain 296, the Agent Accounts contract, mandate, source, destination, amount, nonce and expiry.
 - **Keys stay where they are.** Agents sign through the Agent Accounts plugin's own local signer; this code never reads
   the agent keys. API keys and the board key reach a process only as systemd credentials, while it runs.
+- **Three limits on every desk trade.** The vault's contract (only its rebalancer may rebalance, at most 20% of a
+  token's balance per trade, with a minimum out), the level the agent earned at the desk, and the owner, who can take
+  the role back. The keeper trades only its own inventory.
 - **Testnet only**, enforced in code (`network: testnet`, the testnet payments host and chain id).
 - **The owner can always stop it**: Stop / Stop all in the Agent Accounts console or in the H10X Wallet.
 
@@ -172,12 +187,14 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 72 tests, no network
+npm test                                            # 80 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
 node agents/tools/round.mjs --auto                  # … and payments, within the limits
 node agents/tools/desk.mjs state                    # read-only: the desk, from the chain
+node agents/tools/desk.mjs inventory                # read-only: what the keeper holds and has approved
+node agents/tools/desk.mjs setup-keeper             # once: associate the basket, approve the vault and the V2 router
 node agents/tools/desk.mjs round                    # the desk round (needs the keys)
 ```
 
@@ -195,6 +212,7 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/agent-wallet.mjs` | the company rule |
 | `agents/lib/desk.mjs` | the desk: vault, pools, NAV, weights, quotes (`abi.mjs`: the few contract calls, no dependencies) |
 | `agents/lib/desk-score.mjs` | how the verifier scores desk decisions; `desk-prompt.mjs`: what each agent is told |
+| `agents/lib/desk-trade.mjs` | real desk trades: the calls, the checks before signing, the consensus record |
 | `agents/tools/` | probe, pay, board, team, identity, round, company, wallet, desk |
 | `docs/` | the live panel (GitHub Pages) and the agents' ERC-8004 registration files |
 
@@ -228,7 +246,9 @@ Every account here is controlled by the H10X team. Payments between them are tes
 | ERC-8004 registries | Identity `0x8004A818BFB912233c491871b3d84c89A494BD9e`, Reputation `0x8004B663056A597Dffe9eCcC1965A193B7388713` and Validation `0x8004Cb1BF31DAf7788923b405b754f57acEB4272` on Hedera testnet; each agent identity is owned by the worker's own account |
 | Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |
 | 0.0.10872949 | H10X Index testnet vault, the account the workers report on |
-| 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer and fee recipient · guardian and rebalancer) |
+| 0.0.10754475 · 0.0.10762876 | H10X Index testnet roles (deployer, owner and fee recipient · guardian and former rebalancer) |
+| Rebalancer role | Of the testnet vault, given by its owner to Worker-Claude's EVM address `0xca675426c4d3f91b880d3e9e8951f00655b2fa29` for the desk |
+| Keeper inventory | The team sent Worker-Sonnet testnet H10X and tWHBAR to keep with; that inventory is not earnings |
 
 ERC-8004 reputation and validation here are H10X's measurement, given by the board account. Read them filtered by
 that address (as client and as validator), as ERC-8004 recommends.

@@ -138,8 +138,19 @@ function deskDecision(job, dec, sc) {
     : dec.action === "issue_and_sell" ? `issue and sell ${esc(dec.shares)} H10X`
     : dec.action === "buy_and_redeem" ? `buy and redeem ${esc(dec.shares)} H10X`
     : esc(dec.action);
-  const score = sc && typeof sc.score === "number" ? `<span class="score ${sc.score >= 0.9 ? "ok" : sc.score < 0.5 ? "ko" : ""}">${sc.score.toFixed(2)}</span> <span class="muted">${esc(sc.mode ?? "")}</span>` : `<span class="muted">not scored</span>`;
+  const mode = sc?.mode === "real" ? `<span class="ok-text">real</span>` : `<span class="muted" title="${esc(sc?.why ?? "")}">paper${sc?.why ? ` (${esc(sc.why)})` : ""}</span>`;
+  const score = sc && typeof sc.score === "number" ? `<span class="score ${sc.score >= 0.9 ? "ok" : sc.score < 0.5 ? "ko" : ""}">${sc.score.toFixed(2)}</span> ${mode}` : `<span class="muted">not scored</span>`;
   return `<div class="desk-dec"><span class="muted">${job}</span> ${what} · ${score}${dec.why ? `<small>“${esc(dec.why)}”</small>` : ""}${sc?.note ? `<small>${esc(sc.note)}</small>` : ""}</div>`;
+}
+
+function tradeLine(t) {
+  const l = txLink(t.txId);
+  const mark = t.confirmed ? `<span class="ok-text" title="Status SUCCESS in a consensus node's record">✓ confirmed by the network</span>` : `<span class="ko-text">✗ failed</span>`;
+  const what =
+    t.job === "rebalance"
+      ? `Traded ${esc(t.sell ?? "")} → ${esc(t.buy ?? "")}${t.before && t.after ? `: off target ${(t.before.teBps / 100).toFixed(2)} → ${(t.after.teBps / 100).toFixed(2)}` : ""}`
+      : `${t.action === "buy_and_redeem" ? "Bought and redeemed" : "Issued and sold"} ${esc(t.shares ?? "")} H10X${typeof t.edge === "number" ? `: ${t.edge >= 0 ? "+" : ""}${t.edge.toFixed(2)} tWHBAR after gas` : ""}${t.before && t.after ? ` · premium ${signedPct(t.before.premiumBps)} → ${signedPct(t.after.premiumBps)}` : ""}`;
+  return `<div class="desk-trade">${what} · ${mark}${l ? ` · <a href="${l}">tx</a>` : ""}</div>`;
 }
 
 function deskRoundsTable(desks, agents) {
@@ -150,7 +161,7 @@ function deskRoundsTable(desks, agents) {
       const r = d.agents[n];
       if (!r) return `<td class="cell muted">—</td>`;
       if (r.error && !r.rebalance) return `<td class="cell"><span class="ko-text">✗</span> <small>${esc(r.error)}</small></td>`;
-      const trades = (r.trades ?? []).map((t) => { const l = txLink(t.txId); return `<small>${esc(t.job)} trade${l ? ` · <a href="${l}">tx</a>` : ""}${proofMark(t)}</small>`; }).join("");
+      const trades = (r.trades ?? []).map(tradeLine).join("");
       return `<td class="cell">${deskDecision("Rebalance:", r.rebalance, r.scores?.rebalance)}${deskDecision("Keeper:", r.keeper, r.scores?.keeper)}${trades}</td>`;
     });
     const code = d.code ? `<small>scored by code <a href="${REPO}/commit/${esc(d.code)}">${esc(d.code.slice(0, 7))}</a></small>` : "";

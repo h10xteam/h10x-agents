@@ -55,6 +55,10 @@
     "rebalancer": "Worker-Claude",
     "keeper": "Worker-Sonnet",
     "gasHbar": { "rebalance": 1.6, "keeper": 0.7 },
+    "trade": true,
+    "minScoreToTrade": 0.6,
+    "dailyTrades": { "rebalance": 6, "keeper": 8 },
+    "minGasHbar": { "rebalance": 5, "keeper": 3 },
     "tokens": {
       "0.0.10754526": { "symbol": "tWHBAR", "decimals": 8 },
       "0.0.10754527": { "symbol": "tSAUCE", "decimals": 6 },

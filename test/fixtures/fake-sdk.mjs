@@ -58,6 +58,7 @@ export function fakeSdk() {
     setContractId(v) { return this.set("contractId", v); }
     setGas(v) { return this.set("gas", v); }
     setFunction(name, params) { this.set("fn", name); return this.set("params", params.list); }
+    setFunctionParameters(bytes) { return this.set("data", Buffer.from(bytes).toString("hex")); }
     execute(client) {
       if (failContract) throw new Error("CONTRACT_REVERT_EXECUTED");
       const r = super.execute(client);
@@ -86,6 +87,7 @@ export function fakeSdk() {
     setTransactionId(id) { this.txId = id; return this; }
     setIncludeChildren(v) { this.children = v; return this; }
     setNodeAccountIds(list) { this.node = list[0].toString(); return this; }
+    setValidateReceiptStatus(v) { this.validate = v; return this; }
     async execute() {
       asked.push({ txId: this.txId, node: this.node ?? null, children: !!this.children });
       const r = recordFor(this.txId, this.node ?? null);
@@ -93,12 +95,26 @@ export function fakeSdk() {
         receipt: { status: { toString: () => x.status } },
         consensusTimestamp: { toString: () => x.at ?? "1.0" },
         transfers: (x.transfers ?? []).map(([a, t, ap]) => ({ accountId: acct(a), amount: hbarOf(t), isApproved: !!ap })),
+        contractFunctionResult: x.result !== undefined ? { bytes: Buffer.from(x.result, "hex"), errorMessage: x.error ?? "" } : undefined,
+        transactionFee: hbarOf(x.fee ?? 0),
       });
       return { ...wrap(r), children: (r.children ?? []).map(wrap) };
     }
   }
+  class TokenAssociateTransaction extends Tx {
+    constructor() { super("associate"); }
+    setAccountId(v) { return this.set("account", v); }
+    setTokenIds(v) { return this.set("tokens", v); }
+  }
+  class AccountAllowanceApproveTransaction extends Tx {
+    constructor() { super("allowances"); this.fields.list = []; }
+    approveTokenAllowance(token, owner, spender, amount) { this.fields.list.push([token, owner, spender, amount]); return this; }
+  }
   return {
     setRecord(fn) { recordFor = fn; },
+    TokenAssociateTransaction,
+    AccountAllowanceApproveTransaction,
+    TokenId: { fromString: (s) => s },
     asked,
     TransactionRecordQuery,
     TransactionId: { fromString: (s) => s },

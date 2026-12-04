@@ -98,3 +98,4 @@ table.weights td, table.weights th { padding: 6px 12px; }
   .desk-figures { grid-template-columns: 1fr 1fr 1fr; }
   .desk-figures b { font-size: 20px; }
 }
+.desk-trade { font-size: 13px; margin: -2px 0 8px; padding: 6px 8px; border-left: 2px solid var(--accent); background: rgba(53, 208, 165, .06); border-radius: 4px; white-space: normal; max-width: 360px; }
