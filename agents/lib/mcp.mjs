@@ -48,7 +48,9 @@ export function parseSse(buffer) {
   return [out, rest];
 }
 
-export function httpTransport(url, { fetchImpl = globalThis.fetch, timeoutMs = 30_000 } = {}) {
+// onCall({ label, ms, ok, timedOut, phase, detail }) is told about every request: which tool, how long it took, and
+// where it stopped if it failed, so a slow server shows up in the logs by name.
+export function httpTransport(url, { fetchImpl = globalThis.fetch, timeoutMs = 30_000, onCall = null } = {}) {
   let sessionId = null;
   let protocol = null;
   let nextId = 1;
@@ -79,13 +81,32 @@ export function httpTransport(url, { fetchImpl = globalThis.fetch, timeoutMs = 3
     }
   }
 
-  async function send(msg) {
+  async function send(msg, opts = {}) {
+    const limit = opts.timeoutMs ?? timeoutMs;
+    const label = msg.method === "tools/call" ? (msg.params?.name ?? msg.method) : msg.method;
+    const started = Date.now();
+    const at = { phase: "waiting for the reply" };
+    try {
+      const out = await sendOnce(msg, limit, at);
+      onCall?.({ label, ms: Date.now() - started, ok: true, detail: opts.detail ?? null });
+      return out;
+    } catch (e) {
+      const ms = Date.now() - started;
+      const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+      onCall?.({ label, ms, ok: false, timedOut, phase: at.phase, detail: opts.detail ?? null });
+      if (timedOut) throw new McpError(`Timeout on ${label} after ${(ms / 1000).toFixed(1)} s, ${at.phase}`);
+      throw e;
+    }
+  }
+
+  async function sendOnce(msg, limit, at) {
     const res = await fetchImpl(url, {
       method: "POST",
       headers: headers(),
       body: JSON.stringify(msg),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(limit),
     });
+    at.phase = "reading the reply";
     const sid = res.headers.get("mcp-session-id");
     if (sid) sessionId = sid;
     if (!("id" in msg)) {
@@ -103,7 +124,7 @@ export function httpTransport(url, { fetchImpl = globalThis.fetch, timeoutMs = 3
   }
 
   return {
-    request: (method, params) => send(rpc(method, params, nextId++)),
+    request: (method, params, opts) => send(rpc(method, params, nextId++), opts),
     notify: (method, params) => send(rpc(method, params)),
     setProtocol(v) {
       protocol = v;
@@ -190,14 +211,14 @@ export function stdioTransport({ command, args = [], env, cwd, timeoutMs = 30_00
   });
 
   return {
-    request(method, params) {
+    request(method, params, opts = {}) {
       if (ended) return Promise.reject(ended);
       const id = nextId++;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
-          reject(new McpError(`Timeout on ${method}`));
-        }, timeoutMs);
+          reject(new McpError(`Timeout on ${method === "tools/call" ? params?.name : method}`));
+        }, opts.timeoutMs ?? timeoutMs);
         pending.set(id, { resolve, reject, timer });
         write(rpc(method, params, id));
       });
@@ -269,8 +290,8 @@ export async function connect(transport) {
       } while (cursor);
       return tools;
     },
-    async callTool(name, args = {}) {
-      const r = await transport.request("tools/call", { name, arguments: args });
+    async callTool(name, args = {}, opts) {
+      const r = await transport.request("tools/call", { name, arguments: args }, opts);
       if (r?.isError) throw new McpError(`${name} failed: ${resultText(r).slice(0, 500)}`, r);
       return r;
     },

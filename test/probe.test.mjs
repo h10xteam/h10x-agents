@@ -140,3 +140,27 @@ test("probe end to end against fakes: lists tools, finds keys, asks for mandates
     server.close();
   }
 });
+
+test("http transport: per-call time limits, and every call named and timed, with where a timeout stopped", async () => {
+  const { httpTransport } = await import("../agents/lib/mcp.mjs");
+  const calls = [];
+  const hang = (url, init) =>
+    new Promise((resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason));
+    });
+  const tr = httpTransport("https://payments.test/mcp", { fetchImpl: hang, timeoutMs: 5_000, onCall: (c) => calls.push(c) });
+  const started = Date.now();
+  const keepAlive = setInterval(() => {}, 1_000); // AbortSignal.timeout's timer does not hold the event loop open
+  const err = await tr.request("tools/call", { name: "resolve_agent_context", arguments: {} }, { timeoutMs: 40, detail: "1 key" }).catch((e) => e);
+  clearInterval(keepAlive);
+  assert.ok(Date.now() - started < 2_000, "the per-call limit wins over the transport's");
+  assert.match(err.message, /^Timeout on resolve_agent_context after 0\.\d s, waiting for the reply$/);
+  assert.deepEqual([calls[0].label, calls[0].ok, calls[0].timedOut, calls[0].detail], ["resolve_agent_context", false, true, "1 key"]);
+  const quick = httpTransport("https://payments.test/mcp", {
+    fetchImpl: async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: 1 } }), { headers: { "content-type": "application/json" } }),
+    onCall: (c) => calls.push(c),
+  });
+  assert.deepEqual(await quick.request("tools/call", { name: "build_intent", arguments: {} }), { ok: 1 });
+  assert.deepEqual([calls[1].label, calls[1].ok], ["build_intent", true]);
+});
+

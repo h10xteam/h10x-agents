@@ -216,3 +216,41 @@ test("pay refuses a hire's mandate that is above its manager's current leash, be
   assert.equal(fits.ok, true, "a mandate inside the leash is used as before");
 });
 
+test("pay asks Agent Accounts about one remembered key, and about every key only when it must", async (t) => {
+  const { open } = await setup(t);
+  const PUB = "0x02" + "cd".repeat(32);
+  const OTHER = "0x03" + "77".repeat(32);
+  const run = async (keyHint, { lostMandate = false } = {}) => {
+    const asked = [];
+    const r = await pay({
+      mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, auto: { maxTinybars: 20_000_000n }, out: () => {}, keyHint,
+      open: async () => {
+        const aa = await open();
+        return {
+          ...aa,
+          agentKeys: async () => [...(await aa.agentKeys()), { did: OTHER, label: "scout" }],
+          contexts: async (dids) => {
+            asked.push(dids);
+            if (lostMandate && dids.length === 1) return [];
+            return aa.contexts(dids);
+          },
+        };
+      },
+    });
+    assert.equal(r.ok, true);
+    return asked[0];
+  };
+  assert.deepEqual(await run(null), [PUB, OTHER], "no hint: every key");
+  assert.deepEqual(await run(PUB), [PUB], "hint: that key only");
+  assert.deepEqual(await run("0x02" + "99".repeat(32)), [PUB, OTHER], "a hint the signer does not hold is ignored");
+  const fallback = [];
+  await pay({
+    mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, auto: { maxTinybars: 20_000_000n }, out: () => {}, keyHint: PUB,
+    open: async () => {
+      const aa = await open();
+      return { ...aa, contexts: async (dids) => (fallback.push(dids.length), fallback.length === 1 ? [] : aa.contexts(dids)) };
+    },
+  });
+  assert.deepEqual(fallback.slice(0, 2), [1, 1], "the key lost its mandate: asked again about every key (here the signer holds one)");
+});
+

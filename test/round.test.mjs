@@ -331,6 +331,27 @@ test("a hire is paid through only while its mandate fits the manager's current l
   assert.equal(blind.scout, undefined, "no leash known: nothing paid through the hire");
 });
 
+test("the round remembers each mandate's agent key and passes it to the next payment", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const cfg = { ...config, workers: [config.workers[0]] };
+  const run = async () => {
+    const hints = [];
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key"]), home, sdk: fakeSdk(), fetchImpl, auto: true, retryDelayMs: 0,
+      runWorkerImpl: async () => ({ text: good, usage: null }),
+      payImpl: async (a) => (hints.push(a.keyHint), { ok: true, result: { txId: "0.0.1@1.1" }, plan: { did: "0x02" + "ab".repeat(32), source: "0.0.1", destination: "0.0.9001", tinybars: "10000000" } }),
+      out: () => {},
+    });
+    return hints;
+  };
+  assert.deepEqual(await run(), [null], "first time: no hint");
+  assert.deepEqual(await run(), ["0x02" + "ab".repeat(32)], "next round: the key that mandate used");
+  const file = JSON.parse(fs.readFileSync(path.join(home, ".h10x", "mandate-keys.json"), "utf8"));
+  assert.deepEqual(file, { "Verifier-A": "0x02" + "ab".repeat(32) });
+});
+
 test("workers retry a busy provider (429/5xx) and give up on other errors", async () => {
   let calls = 0;
   const replies = [

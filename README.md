@@ -109,8 +109,9 @@ and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half o
 - **Check after paying.** Every payment is confirmed against a consensus node's record of it (status, source,
   destination, amount), not against the relayer's reply or the mirror node.
 - **Never paid twice.** All payments of a round share one Agent Accounts session. A payment is retried only when it
-  failed before anything was signed; if a signed payment's reply is lost, the verifier asks Agent Accounts whether its
-  intent nonce was used, and records it as paid if so.
+  failed before anything was signed (those reads time out after 12 s); if a signed payment's reply is lost, the
+  verifier asks Agent Accounts whether its intent nonce was used, and records it as paid if so. Each payment asks about
+  its own mandate's agent key only, and every call to Agent Accounts is logged with its duration.
 - **The code that scored it.** Every task names the commit of the verifier code, so anyone can run the same check.
 - **Check before signing.** Before any agent signs a payment intent built by Agent Accounts, every field is checked
   against the request: chain 296, the Agent Accounts contract, mandate, source, destination, amount, nonce and expiry.
@@ -138,7 +139,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 57 tests, no network
+npm test                                            # 60 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)

@@ -11,6 +11,7 @@
 //   hagente correr agents/tools/round.mjs --no-pay   task, work and scores only
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -68,7 +69,7 @@ export async function round({
   payImpl = pay,
   openOptions,
   openImpl = openAgentAccounts,
-  retryDelayMs = 10_000,
+  retryDelayMs = 2_000,
   readBoardImpl = readBoard,
   requestValidationImpl = requestValidation,
   readKey = (file) => fs.readFileSync(file, "utf8").trim(),
@@ -84,8 +85,27 @@ export async function round({
   // fails before anything was signed is tried once more, on a fresh session; one that may have been signed never is.
   let shared = null;
   const sharedOpen = async (opts) => {
-    shared ??= await openImpl(opts);
+    shared ??= await openImpl({ ...(opts ?? {}), log: (line) => out(line) });
     return { ...shared, close: async () => {} };
+  };
+  // Which agent key each mandate uses, remembered between rounds, so each payment asks about one key only.
+  const hintsFile = path.join(home ?? os.homedir(), ".h10x", "mandate-keys.json");
+  const readHints = () => {
+    try {
+      return JSON.parse(fs.readFileSync(hintsFile, "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  const saveHint = (mandate, did) => {
+    const hints = readHints();
+    if (!did || hints[mandate] === did) return;
+    try {
+      fs.mkdirSync(path.dirname(hintsFile), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(hintsFile, JSON.stringify({ ...hints, [mandate]: did }, null, 2) + "\n", { mode: 0o600 });
+    } catch {
+      // only a shortcut: without it the next payment asks about every key
+    }
   };
   const dropShared = async () => {
     const s = shared;
@@ -95,7 +115,9 @@ export async function round({
   const payGuarded = async (args) => {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await payImpl({ ...args, open: sharedOpen, openOptions });
+        const p = await payImpl({ ...args, open: sharedOpen, openOptions, keyHint: readHints()[args.mandate] ?? null });
+        if (p?.plan?.did) saveHint(args.mandate, p.plan.did);
+        return p;
       } catch (e) {
         if (e?.signed !== false || attempt >= 2) throw e;
         out(`  … ${preview(e?.message ?? String(e), 120)}; nothing was signed, trying once more on a new session`);

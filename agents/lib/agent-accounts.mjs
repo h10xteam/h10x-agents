@@ -112,12 +112,21 @@ export function checkIntent(typed, expect, nowSeconds = Math.floor(Date.now() / 
   return problems;
 }
 
-export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = false } = {}) {
+// Reads before signing are safe to repeat, so they fail fast; sending a signed payment gets a long wait and is never
+// repeated (a lost reply is reconciled by its intent nonce instead).
+export const READ_TIMEOUT_MS = 12_000;
+export const EXECUTE_TIMEOUT_MS = 45_000;
+
+export const callLine = (c) =>
+  `  · ${c.label}${c.detail ? ` (${c.detail})` : ""} ${(c.ms / 1000).toFixed(1)} s${c.ok ? "" : c.timedOut ? ` ✗ timed out, ${c.phase}` : " ✗"}`;
+
+export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = false, log = null } = {}) {
   plugin = plugin ?? findPlugin();
   const ps = paymentsServer(plugin);
   if (!allowAnyHost) assertTestnet(ps.url);
   const cs = credentialServer(plugin);
-  const payments = await connect(httpTransport(ps.url, fetchImpl ? { fetchImpl } : {}));
+  const onCall = log ? (c) => log(callLine(c)) : null;
+  const payments = await connect(httpTransport(ps.url, { ...(fetchImpl ? { fetchImpl } : {}), onCall }));
   let signer;
   try {
     signer = await connect(stdioTransport({ command: cs.command, args: cs.args, env: signerEnv(cs) }));
@@ -125,7 +134,8 @@ export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = fals
     await payments.close();
     throw e;
   }
-  const call = async (client, name, args) => resultData(await client.callTool(name, args));
+  const call = async (client, name, args, opts) => resultData(await client.callTool(name, args, opts));
+  const read = (detail) => ({ timeoutMs: READ_TIMEOUT_MS, detail });
   return {
     plugin,
     async agentKeys() {
@@ -134,11 +144,11 @@ export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = fals
       return list.filter((k) => k && typeof k.did === "string").map((k) => ({ did: k.did, label: k.label ?? "" }));
     },
     async contexts(dids) {
-      const d = await call(payments, "resolve_agent_context", { agent_pub_keys: dids, state: true });
+      const d = await call(payments, "resolve_agent_context", { agent_pub_keys: dids, state: true }, read(`${dids.length} key${dids.length === 1 ? "" : "s"}`));
       return d?.contexts ?? [];
     },
-    resolveAddresses: (accounts) => call(payments, "resolve_address", { accounts }),
-    buildIntent: (args) => call(payments, "build_intent", args),
+    resolveAddresses: (accounts) => call(payments, "resolve_address", { accounts }, read(null)),
+    buildIntent: (args) => call(payments, "build_intent", args, read(null)),
     async sign(did, typed) {
       const d = await call(signer, "sign-eip712-payload", {
         did,
@@ -150,7 +160,7 @@ export async function openAgentAccounts({ plugin, fetchImpl, allowAnyHost = fals
       if (!sig) throw new Error("The signer returned no signature");
       return sig;
     },
-    execute: (intent, agentSig) => call(payments, "execute_transaction", { intent, agentSig }),
+    execute: (intent, agentSig) => call(payments, "execute_transaction", { intent, agentSig }, { timeoutMs: EXECUTE_TIMEOUT_MS }),
     // A new agent key in the local signer (only its public key ever comes out)
     createAgentKey: (label) => call(signer, "create-agent-did", { label }),
     async close() {

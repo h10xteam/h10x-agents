@@ -57,6 +57,7 @@ export async function pay({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   reconcileDelayMs = 8_000,
   ceiling = null, // { maxPerTx, dailyCap }: refuse a mandate whose own limits are above these (a manager's current leash)
+  keyHint = null, // the agent key this mandate used last time: then Agent Accounts is asked about that one key only
 }) {
   if (tinybars <= 0n) throw new Error("The amount must be above zero");
   if (auto && tinybars > BigInt(auto.maxTinybars)) throw new Error(`Over the autopay limit of ${formatHbar(auto.maxTinybars)} per payment`);
@@ -69,7 +70,18 @@ export async function pay({
     aa = await open(openOptions);
     const keys = await aa.agentKeys();
     if (!keys.length) throw new Error("The local signer holds no agent keys");
-    const m = mandateFor(await aa.contexts(keys.map((k) => k.did)), wanted);
+    // Asking about every key at once is what hung on testnet right after a payment; one key answered at once.
+    // The hint only narrows the question: the mandate, its key and every limit are still checked below.
+    let m = null;
+    if (keyHint && keys.some((k) => lower(k.did) === lower(keyHint))) {
+      const one = await aa.contexts([keyHint]);
+      try {
+        m = mandateFor(one, wanted);
+      } catch {
+        m = null; // the key no longer has that mandate: ask about every key
+      }
+    }
+    m ??= mandateFor(await aa.contexts(keys.map((k) => k.did)), wanted);
     const did = compressKey(m.agentPubKey);
     if (!keys.some((k) => lower(k.did) === did)) throw new Error(`This signer does not hold the key of ${m.nickname}`);
 
