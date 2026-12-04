@@ -6,7 +6,7 @@ const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
 const BOARD_ACCOUNT = "0.0.11696126";
 const HASHSCAN = "https://hashscan.io/testnet";
-const REPO = "https://github.com/h10xteam/h10x-rebalance-market";
+const REPO = "https://github.com/h10xteam/h10x-agents";
 const REFRESH_MS = 20_000;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
