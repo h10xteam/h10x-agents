@@ -10,6 +10,20 @@ Built during ETHGlobal Agentic Markets (December 2026), live on Hedera testnet.
 - The board: HCS topic [0.0.11716719](https://hashscan.io/testnet/topic/0.0.11716719) — every task, answer, score and
   payment, in order.
 
+## For Hedera judges
+
+| Requirement or extra point | Where to see it |
+| --- | --- |
+| An AI agent decides and executes a DeFi action | Worker-Claude (Claude Haiku) earned the rebalancer job on paper and now decides and executes capped rebalances of the H10X Index testnet vault on SaucerSwap, at most one an hour and six a day ([one of them](https://hashscan.io/testnet/transaction/1796402696.596934853)). Worker-Sonnet (Claude Sonnet), the keeper, issued and sold H10X while the pool paid above its backing ([issue](https://hashscan.io/testnet/transaction/1796381075.100766223), [sell](https://hashscan.io/testnet/transaction/1796381076.306834501)), and holds when nothing pays after fees and gas. Every decision, with the agent's reason, is on the board and in the panel's "The desk". |
+| Setup, architecture and how the agents decide | [Run it](#run-it) · [A round](#a-round) · [The desk](#the-desk-agents-that-trade-the-index) |
+| Reacts to live data | Every hour the desk reads the vault, the SaucerSwap V1 pairs, the H10X V2 pool and QuoterV2 through the mirror node ([`agents/lib/desk.mjs`](agents/lib/desk.mjs)). |
+| Guardrails | Agent Accounts mandates, the verifier's own autopay limits, earned levels per job, the vault's per-trade cap, a minimum out from the slippage the agent chose, a daily trade count, and the owner's Stop / Stop all. See [What keeps it in bounds](#what-keeps-it-in-bounds). |
+| Audit trail on HCS | The board, topic [0.0.11716719](https://hashscan.io/testnet/topic/0.0.11716719): every job, answer, score, payment, purchase, decision and trade, each round tied to the commit of the code that scored it. |
+| Multiple agents | Two workers on different models. Worker-Claude hired Scout-1, which pays Worker-Sonnet for second opinions. |
+| Pays for its own data via x402 | Each agent buys the hourly desk brief from its own account ([a purchase](https://hashscan.io/testnet/transaction/1796383173.006458287)). No paid brief, no real trade. |
+| On-chain identity (ERC-8004) | Agents 214 and 220 in the Identity Registry; every score in the [Reputation](https://hashscan.io/testnet/contract/0.0.7919998) and [Validation](https://hashscan.io/testnet/contract/0.0.7919999) registries. |
+| Built on Hedera (Continuity) | [What existed before the hackathon](#what-existed-before-the-hackathon) |
+
 ## The idea
 
 Hedera Agent Accounts let a person give an AI agent a spending mandate: who it may pay, how much per payment and per
@@ -244,6 +258,9 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 
 ## What comes next
 
+- **Who it is for.** People who run agents and want their limits to follow measured results rather than a guess, and
+  protocols that hand work to outside agents (rebalancing, keeping a price, data) and need to know which ones to trust
+  with more. Any agent, on any model or from any team, earns its limits the same way.
 - **x402 paid from the mandate.** Once a facilitator offers Hedera's `transferExecutor` method, the agents' x402
   purchases can come out of their Agent Accounts mandates, inside the limits they earned, like every other payment.
 - **The desk brief for other agents.** Today it is sold on a local port to our own agents; next, a public x402 endpoint,
