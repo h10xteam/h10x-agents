@@ -67,6 +67,7 @@ export function buildState(messages, { boardAccount } = {}) {
       if (msg.type === "score") Object.assign(r, { score: Number(msg.score), passed: !!msg.passed, right: msg.right, items: msg.items });
       if (msg.type === "payment") Object.assign(r, { paid: { tinybars: Number(msg.tinybars ?? 0), txId: msg.txId ?? null, to: msg.to ?? null, confirmed: msg.confirmed ?? null, landed: msg.landed ?? null } });
       if (msg.type === "feedback") Object.assign(r, { feedback: { value: Number(msg.value) / 10 ** Number(msg.decimals ?? 0), txId: msg.txId ?? null } });
+      if (msg.type === "validation") Object.assign(r, { validation: { response: Number(msg.response), txId: msg.txId ?? null, requestTx: msg.requestTx ?? null } });
     }
   }
   for (const t of tasks.values()) {

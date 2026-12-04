@@ -1,5 +1,5 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
-import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary } from "./lib/erc8004.js";
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js";
 import { buildState, fetchBoard, hbar } from "./lib/reputation.js";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
@@ -60,6 +60,7 @@ function agentCard(a) {
       <span class="muted">ERC-8004 on Hedera</span>
       <b><a href="${HASHSCAN}/contract/${IDENTITY_REGISTRY}">Agent #${esc(a.erc8004.agentId)}</a></b>
       <span class="summary muted">reading on-chain reputation…</span>
+      <span class="validation muted"></span>
     </div>` : ""}
   </article>`;
 }
@@ -87,7 +88,12 @@ function roundsTable(tasks, agents) {
       const paid = r.paid ? `<small>paid ${hbar(r.paid.tinybars)}${link ? ` · <a href="${link}">tx</a>` : ""}${proofMark(r.paid)}</small>` : "";
       const fbLink = r.feedback ? txLink(r.feedback.txId) : null;
       const onchain = r.feedback ? `<small>ERC-8004 ${r.feedback.value.toFixed(2)}${fbLink ? ` · <a href="${fbLink}">tx</a>` : ""}</small>` : "";
-      return `<td class="cell">${score}<small>${detail}</small>${paid}${onchain}</td>`;
+      const vReq = r.validation ? txLink(r.validation.requestTx) : null;
+      const vRes = r.validation ? txLink(r.validation.txId) : null;
+      const validated = r.validation
+        ? `<small>validated ${r.validation.response}/100${vReq ? ` · <a href="${vReq}">asked</a>` : ""}${vRes ? ` · <a href="${vRes}">answered</a>` : ""}</small>`
+        : "";
+      return `<td class="cell">${score}<small>${detail}</small>${paid}${onchain}${validated}</td>`;
     });
     const code = t.code ? `<small>scored by code <a href="${REPO}/commit/${esc(t.code)}">${esc(t.code.slice(0, 7))}</a></small>` : "";
     return `<tr><td class="cell"><b>${esc(t.id)}</b><small>${when(t.at)} · reward ${hbar(t.reward)}</small>${code}</td>${cells.join("")}</tr>`;
@@ -129,6 +135,13 @@ async function fillOnChain() {
       out.textContent = s && s.count ? `reputation ${s.value.toFixed(2)} · ${s.count} feedback(s) from the H10X verifier` : "no on-chain feedback yet";
     } catch {
       out.textContent = "on-chain reputation unavailable right now";
+    }
+    const val = box.querySelector(".validation");
+    try {
+      const v = await onChainValidation(MIRROR, box.dataset.agent, verifierEvm);
+      val.textContent = v && v.count ? `validated ${v.count} time(s) by the H10X verifier · average ${v.average}/100` : "";
+    } catch {
+      val.textContent = "";
     }
   }
 }

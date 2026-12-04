@@ -47,7 +47,7 @@ h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.05; margin: 14px 0 12px; 
 .limit b { display: block; font-size: 15px; margin: 4px 0; }
 .limit .muted { font-size: 13px; }
 .chain { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; font-size: 14px; display: flex; flex-direction: column; gap: 2px; }
-.chain .summary { font-size: 13px; }
+.chain .summary, .chain .validation { font-size: 13px; }
 
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }

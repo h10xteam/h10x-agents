@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { AGENT_REGISTRY, agentIdFromLogs, agentSlug, agentURI, feedbackValue, registrationFile } from "../agents/lib/erc8004.mjs";
+import { AGENT_REGISTRY, agentIdFromLogs, agentSlug, agentURI, feedbackValue, registrationFile, sha256Bytes, toHex } from "../agents/lib/erc8004.mjs";
+import { decodeValidationSummary, encodeValidationSummary } from "../docs/lib/erc8004.js";
 import { saveWorkerAccount, loadTeam } from "../agents/lib/team.mjs";
 import { register } from "../agents/tools/identity.mjs";
 import { round } from "../agents/tools/round.mjs";
@@ -93,3 +94,55 @@ test("round: measured score goes on-chain as ERC-8004 feedback pointing to the b
   assert.match(lines2.join("\n"), /✗ ERC-8004 feedback for Worker-Claude: CONTRACT_REVERT_EXECUTED/);
   assert.match(lines2.join("\n"), /Round t\d+ done/);
 });
+
+test("round: each worker asks for ERC-8004 validation from its own account and the verifier answers with the score", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  saveWorkerAccount(home, "Worker-Claude", { accountId: "0.0.9001", evmAddress: "0x" + "ab".repeat(20), keyDer: "der-secret-worker", txId: "0.0.1@1.1" });
+  const cfg = { ...config, workers: [{ ...config.workers[0], payout: "0.0.9001", agentId: "42" }] };
+  const VERIFIER = "0xb1d2f296f13e8d5ba0d4324b756fb0000f893241";
+  const fetchImpl = async (u) => {
+    if (u.includes("/api/v1/contracts/0x8004Cb1B")) return json({ contract_id: "0.0.5003" });
+    if (u.includes("/api/v1/accounts/0.0.11696126")) return json({ evm_address: VERIFIER });
+    return mirror(u);
+  };
+  const sdk = fakeSdk();
+  const asked = [];
+  const lines = [];
+  await round({
+    config: cfg, env: creds(), home, sdk, fetchImpl, noPay: true, out: (l) => lines.push(l),
+    runWorkerImpl: async () => ({ text: '{"hbar":"1","tokens":[]}', usage: null }),
+    requestValidationImpl: async (a) => (asked.push(a), { txId: "0.0.9001@7.7" }),
+  });
+  assert.equal(asked.length, 1);
+  const a = asked[0];
+  assert.deepEqual([a.contractId, a.accountId, a.keyDer, a.validator, a.agentId], ["0.0.5003", "0.0.9001", "der-secret-worker", VERIFIER, "42"]);
+  const board = sdk.sent.filter((s) => s.kind === "submit");
+  const result = board.find((s) => JSON.parse(s.message).type === "result");
+  assert.equal(a.requestURI, "https://mirror.test/api/v1/topics/0.0.777/messages/2", "the request points to the worker's result message");
+  assert.equal(toHex(a.requestHash), toHex(sha256Bytes(result.message)), "and commits to it exactly as published");
+  const resp = sdk.sent.find((s) => s.kind === "contract" && s.fn === "validationResponse");
+  assert.equal(resp.contractId, "0.0.5003");
+  assert.deepEqual(resp.params.map(([m]) => m), ["addBytes32", "addUint8", "addString", "addBytes32", "addString"]);
+  assert.deepEqual([resp.params[1][1], resp.params[2][1], resp.params[4][1]], [100, "https://mirror.test/api/v1/topics/0.0.777/messages/3", "h10x-vault-balances"]);
+  const v = board.map((s) => JSON.parse(s.message)).find((m) => m.type === "validation");
+  assert.deepEqual([v.agent, v.agentId, v.response, v.requestTx], ["Worker-Claude", "42", 100, "0.0.9001@7.7"]);
+  assert.match(lines.join("\n"), /validation for Worker-Claude: requested by its own account, answered 100\/100/);
+
+  const broke = await round({
+    config: cfg, env: creds(), home, sdk: fakeSdk(), fetchImpl, noPay: true, out: () => {},
+    runWorkerImpl: async () => ({ text: '{"hbar":"1","tokens":[]}', usage: null }),
+    requestValidationImpl: async () => { throw new Error("INSUFFICIENT_PAYER_BALANCE"); },
+  });
+  assert.ok(broke.task.id, "a worker without gas does not stop the round");
+});
+
+test("panel: Validation Registry summary call, as checked against the live registry on Hedera testnet", () => {
+  assert.equal(
+    encodeValidationSummary(214, ["0xb1d2f296f13e8d5ba0d4324b756fb0000f893241"], "h10x-vault-balances"),
+    "0x1b7cabd6" + "d6".padStart(64, "0") + "60".padStart(64, "0") + "a0".padStart(64, "0") + "1".padStart(64, "0") +
+      "b1d2f296f13e8d5ba0d4324b756fb0000f893241".padStart(64, "0") + "13".padStart(64, "0") + "683130782d7661756c742d62616c616e636573".padEnd(64, "0"),
+  );
+  assert.deepEqual(decodeValidationSummary("0x" + "3".padStart(64, "0") + "64".padStart(64, "0")), { count: 3, average: 100 });
+  assert.equal(decodeValidationSummary("0x"), null);
+});
+

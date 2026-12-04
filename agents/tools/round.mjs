@@ -10,6 +10,7 @@
 //   hagente correr agents/tools/round.mjs --auto     pays by itself, within the autopay limits of the config
 //   hagente correr agents/tools/round.mjs --no-pay   task, work and scores only
 
+import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,7 +18,17 @@ import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
 import { companyCap } from "../lib/agent-wallet.mjs";
 import { encodeMessage, readBoard } from "../lib/board.mjs";
-import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.mjs";
+import {
+  REPUTATION_REGISTRY,
+  VALIDATION_REGISTRY,
+  contractIdOf,
+  evmAddressOfAccount,
+  giveFeedback,
+  requestValidation,
+  respondValidation,
+  sha256Bytes,
+  toHex,
+} from "../lib/erc8004.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { hederaClient } from "../lib/hedera.mjs";
 import { extractJson, mirrorTool, runWorker } from "../lib/llm.mjs";
@@ -40,7 +51,7 @@ async function post(client, topic, msg, out) {
   }
   const r = await client.submit(topic, text);
   out(`  board #${r.sequence} ${msg.type}`);
-  return r;
+  return { ...r, text };
 }
 
 export async function round({
@@ -59,6 +70,8 @@ export async function round({
   openImpl = openAgentAccounts,
   retryDelayMs = 10_000,
   readBoardImpl = readBoard,
+  requestValidationImpl = requestValidation,
+  readKey = (file) => fs.readFileSync(file, "utf8").trim(),
   code = codeVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")),
   runWorkerImpl = runWorker,
 } = {}) {
@@ -155,7 +168,7 @@ export async function round({
       }
       r.ms = now() - started;
       out(`  ${r.error ? `✗ ${r.error}` : "answered"} in ${(r.ms / 1000).toFixed(1)} s${r.usage ? ` · ${r.usage.toolCalls} tool calls · ${r.usage.input + r.usage.output} tokens` : ""}`);
-      await post(
+      r.result = await post(
         client,
         config.board,
         {
@@ -188,6 +201,7 @@ export async function round({
         out,
       );
       r.scoreSequence = sent.sequence;
+      r.scoreText = sent.text;
     }
 
     // ERC-8004: the measured score as on-chain feedback, pointing to the score message on the board
@@ -214,6 +228,49 @@ export async function round({
         );
       } catch (e) {
         out(`  ✗ ERC-8004 feedback for ${r.worker.name}: ${preview(e?.message ?? String(e), 200)}`);
+      }
+    }
+
+    // ERC-8004 validation: each worker asks the verifier, on-chain and from its own account, to validate its answer;
+    // the verifier answers with the measured score. Both point to the board messages they are about.
+    let validationContract = null;
+    let validator = null;
+    const messageURI = (seq) => `${config.mirror}/api/v1/topics/${config.board}/messages/${seq}`;
+    for (const r of results) {
+      const w = r.worker;
+      if (!r.measured || w.agentId === null || w.agentId === undefined || !w.keyFile || !w.payout || !r.result?.sequence || !r.scoreSequence) continue;
+      try {
+        validationContract ??= await contractIdOf(config.mirror, VALIDATION_REGISTRY, fetchImpl);
+        validator ??= await evmAddressOfAccount(config.mirror, config.operator, fetchImpl);
+        const requestHash = sha256Bytes(r.result.text);
+        const req = await requestValidationImpl({
+          sdk: client.sdk,
+          contractId: validationContract,
+          accountId: w.payout,
+          keyDer: readKey(w.keyFile),
+          validator,
+          agentId: w.agentId,
+          requestURI: messageURI(r.result.sequence),
+          requestHash,
+        });
+        const res = await respondValidation({
+          sdk: client.sdk,
+          client: client.raw,
+          contractId: validationContract,
+          requestHash,
+          score: r.measured.score,
+          responseURI: messageURI(r.scoreSequence),
+          responseHash: sha256Bytes(r.scoreText),
+        });
+        out(`  ERC-8004 validation for ${w.name}: requested by its own account, answered ${res.response}/100 by the verifier`);
+        await post(
+          client,
+          config.board,
+          { type: "validation", task: task.id, agent: w.name, agentId: String(w.agentId), response: res.response, requestHash: toHex(requestHash), requestTx: req.txId, txId: res.txId },
+          out,
+        );
+      } catch (e) {
+        out(`  ✗ ERC-8004 validation for ${w.name}: ${preview(e?.message ?? String(e), 200)}`);
       }
     }
 

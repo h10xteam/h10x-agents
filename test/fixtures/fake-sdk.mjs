@@ -49,7 +49,7 @@ export function fakeSdk() {
   class ContractFunctionParameters {
     constructor() { this.list = []; }
   }
-  for (const m of ["addString", "addUint256", "addInt128", "addUint8", "addBytes32"]) {
+  for (const m of ["addString", "addUint256", "addInt128", "addUint8", "addBytes32", "addAddress"]) {
     ContractFunctionParameters.prototype[m] = function (v) { this.list.push([m, v instanceof Uint8Array ? `bytes${v.length}` : v]); return this; };
   }
   let nextAgentId = 41;

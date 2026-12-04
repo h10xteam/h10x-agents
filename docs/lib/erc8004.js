@@ -3,7 +3,9 @@
 
 export const IDENTITY_REGISTRY = "0x8004A818BFB912233c491871b3d84c89A494BD9e";
 export const REPUTATION_REGISTRY = "0x8004B663056A597Dffe9eCcC1965A193B7388713";
-const GET_SUMMARY = "81bbba58"; // getSummary(uint256,address[],string,string)
+export const VALIDATION_REGISTRY = "0x8004Cb1BF31DAf7788923b405b754f57acEB4272";
+const GET_SUMMARY = "81bbba58"; // getSummary(uint256,address[],string,string) on the Reputation Registry
+const GET_VALIDATION_SUMMARY = "1b7cabd6"; // getSummary(uint256,address[],string) on the Validation Registry
 
 const word = (h) => h.padStart(64, "0");
 const utf8Hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -59,3 +61,29 @@ export async function onChainSummary(mirror, agentId, client, tag1 = "accuracy",
   if (!res.ok) throw new Error(`contracts/call HTTP ${res.status}`);
   return decodeSummary((await res.json()).result);
 }
+
+// Validation Registry: (count, average response 0-100) of the validations given by these validators.
+export function encodeValidationSummary(agentId, validators, tag = "") {
+  const arr = word(validators.length.toString(16)) + validators.map((a) => word(a.replace(/^0x/, "").toLowerCase())).join("");
+  const t = encString(tag);
+  const offArr = 3 * 32;
+  const offT = offArr + arr.length / 2;
+  return "0x" + GET_VALIDATION_SUMMARY + word(BigInt(agentId).toString(16)) + word(offArr.toString(16)) + word(offT.toString(16)) + arr + t;
+}
+
+export function decodeValidationSummary(result) {
+  const h = String(result ?? "").replace(/^0x/, "");
+  if (h.length < 128) return null;
+  return { count: Number(BigInt("0x" + h.slice(0, 64))), average: Number(BigInt("0x" + h.slice(64, 128))) };
+}
+
+export async function onChainValidation(mirror, agentId, validator, tag = "h10x-vault-balances", fetchImpl = globalThis.fetch) {
+  const res = await fetchImpl(`${mirror}/api/v1/contracts/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ to: VALIDATION_REGISTRY, data: encodeValidationSummary(agentId, [validator], tag), block: "latest", estimate: false }),
+  });
+  if (!res.ok) throw new Error(`contracts/call HTTP ${res.status}`);
+  return decodeValidationSummary((await res.json()).result);
+}
+

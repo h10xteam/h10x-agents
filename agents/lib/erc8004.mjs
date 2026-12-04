@@ -1,8 +1,13 @@
-// ERC-8004 (Trustless Agents) on Hedera testnet: the official Identity and Reputation registries.
+// ERC-8004 (Trustless Agents) on Hedera testnet: the official Identity, Reputation and Validation registries.
 //   - each worker registers itself with its own account: an ERC-721 agent identity whose agentURI is its file on
 //     agents.h10xindex.xyz
 //   - after each round the verifier (the board account) gives feedback: the measured score, pointing to the score
 //     message on the board, so every on-chain feedback is grounded in a verifiable interaction.
+//   - and each worker asks the verifier, on-chain, to validate its answer (signed by the worker's own account); the
+//     verifier answers with the score. Request and response point to the result and score messages on the board, and
+//     their hashes are the SHA-256 of those messages exactly as published.
+
+import crypto from "node:crypto";
 
 export const IDENTITY_REGISTRY = "0x8004A818BFB912233c491871b3d84c89A494BD9e";
 export const REPUTATION_REGISTRY = "0x8004B663056A597Dffe9eCcC1965A193B7388713";
@@ -11,8 +16,13 @@ export const AGENT_REGISTRY = `eip155:296:${IDENTITY_REGISTRY}`;
 export const TOPIC_REGISTERED = "ca52e62c367d81bb2e328eb795f7c7ba" + "24afb478408a26c0e201d155c449bc4a";
 export const FEEDBACK_TAG1 = "accuracy";
 export const FEEDBACK_TAG2 = "h10x-vault-balances";
+export const VALIDATION_REGISTRY = "0x8004Cb1BF31DAf7788923b405b754f57acEB4272";
+export const VALIDATION_TAG = "h10x-vault-balances";
 export const REGISTER_GAS = 500_000;
 export const FEEDBACK_GAS = 350_000;
+// Hedera charges at least 80% of the gas limit: keep these close to what the calls use (about 177k and 134k).
+export const VALIDATION_REQUEST_GAS = 260_000; // the first request for an agent used about 212k on testnet
+export const VALIDATION_RESPONSE_GAS = 170_000;
 
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 
@@ -79,6 +89,40 @@ export async function giveFeedback({ sdk, client, contractId, agentId, score, fe
     .addBytes32(new Uint8Array(32));
   const { txId } = await execute(sdk, client, contractId, FEEDBACK_GAS, "giveFeedback", params);
   return { txId, value: feedbackValue(score) };
+}
+
+export const sha256Bytes = (text) => new Uint8Array(crypto.createHash("sha256").update(String(text)).digest());
+export const toHex = (bytes) => Buffer.from(bytes).toString("hex");
+
+// The EVM address the network uses for a Hedera account (its alias when it has one), from the mirror node.
+export async function evmAddressOfAccount(mirror, accountId, fetchImpl = globalThis.fetch) {
+  const res = await fetchImpl(`${mirror}/api/v1/accounts/${accountId}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Mirror node: HTTP ${res.status} for ${accountId}`);
+  const a = await res.json();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(a.evm_address ?? "")) throw new Error(`No EVM address for ${accountId}`);
+  return a.evm_address;
+}
+
+// The worker, owner of its agent identity, asks a validator to check one piece of work. It signs and pays with its
+// own account: validationRequest(address validator, uint256 agentId, string requestURI, bytes32 requestHash).
+export async function requestValidation({ sdk, contractId, accountId, keyDer, validator, agentId, requestURI, requestHash }) {
+  const client = sdk.Client.forTestnet().setOperator(sdk.AccountId.fromString(accountId), sdk.PrivateKey.fromStringDer(keyDer));
+  try {
+    const params = new sdk.ContractFunctionParameters().addAddress(validator).addUint256(Number(agentId)).addString(requestURI).addBytes32(requestHash);
+    const { txId } = await execute(sdk, client, contractId, VALIDATION_REQUEST_GAS, "validationRequest", params);
+    return { txId };
+  } finally {
+    client.close();
+  }
+}
+
+// The verifier answers: validationResponse(bytes32 requestHash, uint8 response 0-100, string responseURI,
+// bytes32 responseHash, string tag).
+export async function respondValidation({ sdk, client, contractId, requestHash, score, responseURI, responseHash }) {
+  const response = feedbackValue(score);
+  const params = new sdk.ContractFunctionParameters().addBytes32(requestHash).addUint8(response).addString(responseURI).addBytes32(responseHash).addString(VALIDATION_TAG);
+  const { txId } = await execute(sdk, client, contractId, VALIDATION_RESPONSE_GAS, "validationResponse", params);
+  return { txId, response };
 }
 
 // The registration file every worker publishes (ERC-8004 registration-v1).
