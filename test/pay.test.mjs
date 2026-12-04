@@ -146,3 +146,29 @@ test("autopay: no question, same checks, and never above its own limit", async (
   assert.equal(bad.ok, false, "autopay still refuses a tampered intent");
   assert.equal(tampered.signed().length, 0);
 });
+
+test("pay says whether a failure came before or after signing, so a caller knows when a retry is safe", async (t) => {
+  const base = { mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, auto: { maxTinybars: 20_000_000n }, out: () => {} };
+  const hung = async () => ({
+    agentKeys: async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    },
+    close: async () => {},
+  });
+  const early = await pay({ ...base, open: hung }).catch((e) => e);
+  assert.match(early.message, /aborted due to timeout/);
+  assert.equal(early.signed, false, "nothing was signed: safe to try again");
+  const { open, signed } = await setup(t);
+  const late = await pay({
+    ...base,
+    open: async () => ({
+      ...(await open()),
+      execute: async () => {
+        throw new Error("relayer timeout");
+      },
+    }),
+  }).catch((e) => e);
+  assert.equal(late.signed, true, "signed: never retried");
+  assert.equal(signed().length, 1);
+});
+

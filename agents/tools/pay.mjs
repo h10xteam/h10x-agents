@@ -58,8 +58,11 @@ export async function pay({
   if (tinybars <= 0n) throw new Error("The amount must be above zero");
   if (auto && tinybars > BigInt(auto.maxTinybars)) throw new Error(`Over the autopay limit of ${formatHbar(auto.maxTinybars)} per payment`);
   if (!auto && typeof confirm !== "function") throw new Error("Paying needs a confirmation (or autopay)");
-  const aa = await open(openOptions);
+  // `signed` travels on any error: false means nothing was signed, so a caller may safely try again
+  let signed = false;
+  let aa;
   try {
+    aa = await open(openOptions);
     const keys = await aa.agentKeys();
     if (!keys.length) throw new Error("The local signer holds no agent keys");
     const m = mandateFor(await aa.contexts(keys.map((k) => k.did)), wanted);
@@ -125,6 +128,7 @@ export async function pay({
     }
 
     const intent = Object.fromEntries(INTENT_FIELDS.map((f) => [f, msg[f]]));
+    signed = true;
     const signature = await aa.sign(did, typed);
     const result = await aa.execute(intent, signature);
     out(`✓ Sent: ${preview(result, 1_500, KEEP_PUBLIC)}`);
@@ -133,8 +137,16 @@ export async function pay({
     const s = (after?.state?.assetSpend ?? []).find((a) => lower(a.asset) === HBAR);
     if (s) out(`  today        ${formatHbar(s.dailySpent)} spent, ${formatHbar(s.spendable)} still spendable · intent nonce ${after.state.intentNonce}`);
     return { ok: true, result };
+  } catch (e) {
+    const err = e instanceof Error ? e : new Error(String(e?.message ?? e));
+    try {
+      err.signed = signed;
+    } catch {
+      throw Object.assign(new Error(err.message), { signed });
+    }
+    throw err;
   } finally {
-    await aa.close();
+    await aa?.close();
   }
 }
 

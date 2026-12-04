@@ -11,7 +11,7 @@
 
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
-import { parseHbar, formatHbar } from "../lib/agent-accounts.mjs";
+import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
 import { encodeMessage } from "../lib/board.mjs";
 import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.mjs";
@@ -51,12 +51,40 @@ export async function round({
   auto = false,
   payImpl = pay,
   openOptions,
+  openImpl = openAgentAccounts,
+  retryDelayMs = 10_000,
   runWorkerImpl = runWorker,
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
   const team = loadTeam(config, home);
   const reward = parseHbar(config.task.rewardHbar);
   const client = await hederaClient({ operator: config.operator, keyText: needSecret(SECRET_NAMES.hedera, env), sdk });
+  // All payments of a round share one Agent Accounts session (one payments-server session, one local signer).
+  // On testnet a new session opened right after a payment often hung until its 30 s timeout. A payment that
+  // fails before anything was signed is tried once more, on a fresh session; one that may have been signed never is.
+  let shared = null;
+  const sharedOpen = async (opts) => {
+    shared ??= await openImpl(opts);
+    return { ...shared, close: async () => {} };
+  };
+  const dropShared = async () => {
+    const s = shared;
+    shared = null;
+    if (s) await s.close().catch(() => {});
+  };
+  const payGuarded = async (args) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await payImpl({ ...args, open: sharedOpen, openOptions });
+      } catch (e) {
+        if (e?.signed !== false || attempt >= 2) throw e;
+        out(`  … ${preview(e?.message ?? String(e), 120)}; nothing was signed, trying once more on a new session`);
+        await dropShared();
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+      }
+    }
+  };
+
   const results = [];
   try {
     const t = Math.floor(now() / 1000);
@@ -184,13 +212,12 @@ export async function round({
           continue;
         }
         try {
-          const p = await payImpl({
+          const p = await payGuarded({
             mandate: config.verifier.mandate,
             to: r.worker.payout,
             tinybars: reward,
             confirm,
             out,
-            openOptions,
             auto: auto ? { maxTinybars: limits.perPayment } : null,
           });
           if (p.ok && auto) {
@@ -223,7 +250,7 @@ export async function round({
         const fee = (reward * BigInt(Math.round(Number(so.share) * 100))) / 100n;
         out(`\n${so.manager} pays ${so.to} ${formatHbar(fee)} for confirming its answer, through ${so.via}`);
         try {
-          const p = await payImpl({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, openOptions, auto: auto ? { maxTinybars: fee } : null });
+          const p = await payGuarded({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, auto: auto ? { maxTinybars: fee } : null });
           if (p.ok) {
             await post(
               client,
@@ -238,6 +265,8 @@ export async function round({
       }
     }
 
+    await dropShared();
+
     out(`\nRound ${task.id} done:`);
     for (const r of results) {
       const s = r.measured ? `score ${r.measured.score}` : r.error;
@@ -246,6 +275,7 @@ export async function round({
     out(`  https://hashscan.io/testnet/topic/${config.board}`);
     return { task, results };
   } finally {
+    await dropShared();
     client.close();
   }
 }

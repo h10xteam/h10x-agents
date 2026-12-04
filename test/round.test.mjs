@@ -246,6 +246,52 @@ test("second opinion: the manager pays the worker that confirmed its answer, thr
   assert.ok(!disagree.paid.some((p) => p.mandate === "Scout-1"), "no fee when the answers differ");
 });
 
+test("round payments share one Agent Accounts session, and retry once only when nothing was signed", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const cfg = {
+    ...config,
+    workers: config.workers.map((w) => ({ ...w, payout: w.payout ?? "0.0.9002" })),
+    company: { secondOpinion: { manager: "Worker-Claude", via: "Scout-1", to: "Worker-Gemini", share: 0.2 } },
+  };
+  const run = async (failAt) => {
+    let opened = 0;
+    let closed = 0;
+    const calls = [];
+    const sdk = fakeSdk();
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key", "gemini-key"]), home, sdk, fetchImpl, auto: true, retryDelayMs: 0,
+      runWorkerImpl: async () => ({ text: good, usage: null }),
+      openImpl: async () => (opened++, { close: async () => void closed++ }),
+      payImpl: async (a) => {
+        calls.push(`${a.mandate}>${a.to}`);
+        const aa = await a.open();
+        await aa.close();
+        const f = failAt[calls.length];
+        if (f) throw Object.assign(new Error("The operation was aborted due to timeout"), { signed: f === "before" ? false : true });
+        return { ok: true, result: { txId: `0.0.1@${calls.length}.0` } };
+      },
+      out: () => {},
+    });
+    const board = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
+    return { opened, closed, calls, paid: board.filter((m) => m.type === "payment").map((m) => m.to), so: board.some((m) => m.action === "second-opinion") };
+  };
+  const fine = await run({});
+  assert.deepEqual([fine.opened, fine.closed], [1, 1], "three payments, one session, closed once");
+  assert.deepEqual(fine.calls, ["Verifier-A>0.0.9001", "Verifier-A>0.0.9002", "Scout-1>0.0.9002"]);
+  const before = await run({ 2: "before" });
+  assert.deepEqual(before.calls, ["Verifier-A>0.0.9001", "Verifier-A>0.0.9002", "Verifier-A>0.0.9002", "Scout-1>0.0.9002"], "retried once");
+  assert.deepEqual(before.paid, ["0.0.9001", "0.0.9002"]);
+  assert.deepEqual([before.opened, before.closed], [2, 2], "the retry runs on a fresh session");
+  assert.ok(before.so);
+  const after = await run({ 2: "after" });
+  assert.deepEqual(after.calls, ["Verifier-A>0.0.9001", "Verifier-A>0.0.9002", "Scout-1>0.0.9002"], "a payment that may be signed is never retried");
+  assert.deepEqual(after.paid, ["0.0.9001"]);
+  const twice = await run({ 2: "before", 3: "before" });
+  assert.equal(twice.calls.filter((c) => c === "Verifier-A>0.0.9002").length, 2, "one retry at most");
+});
+
 test("workers retry a busy provider (429/5xx) and give up on other errors", async () => {
   let calls = 0;
   const replies = [
