@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
-import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js";
-import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js";
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=28";
+import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=28";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
