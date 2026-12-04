@@ -90,6 +90,9 @@ the worker itself owns in Agent Accounts.
   - above it, on another network or for another contract: **refused**;
   - anything else (the console's sign-in text): shown in full to a human.
 - What it signs or refuses is published on the board.
+- The loop closes both ways. Before paying through a hire, the round measures the manager's leash again on the board.
+  If a failed round has shrunk it below the hire's mandate, that mandate is not used, and the board says so, until it
+  is re-signed within the new leash.
 
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
 and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits.
@@ -130,7 +133,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 53 tests, no network
+npm test                                            # 55 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)

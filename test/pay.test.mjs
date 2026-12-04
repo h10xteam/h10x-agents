@@ -203,3 +203,16 @@ test("pay reconciles a lost reply: if the intent nonce was used, the payment lan
   assert.equal(signed().length, 2);
 });
 
+test("pay refuses a hire's mandate that is above its manager's current leash, before signing", async (t) => {
+  const { open, signed } = await setup(t);
+  const base = { mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, open, auto: { maxTinybars: 20_000_000n } };
+  const lines = [];
+  const r = await pay({ ...base, ceiling: { maxPerTx: 25_000_000n, dailyCap: 100_000_000n }, out: (l) => lines.push(l) });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.paused, { maxPerTx: "200000000", dailyCap: "500000000" });
+  assert.match(lines.join("\n"), /above the 0.25 HBAR and 1 HBAR its manager may hand out now/);
+  assert.equal(signed().length, 0, "nothing signed");
+  const fits = await pay({ ...base, ceiling: { maxPerTx: 200_000_000n, dailyCap: 500_000_000n }, out: () => {} });
+  assert.equal(fits.ok, true, "a mandate inside the leash is used as before");
+});
+

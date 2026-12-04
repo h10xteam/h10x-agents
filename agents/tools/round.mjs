@@ -15,7 +15,8 @@ import readline from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
-import { encodeMessage } from "../lib/board.mjs";
+import { companyCap } from "../lib/agent-wallet.mjs";
+import { encodeMessage, readBoard } from "../lib/board.mjs";
 import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.mjs";
 import { loadConfig } from "../lib/config.mjs";
 import { hederaClient } from "../lib/hedera.mjs";
@@ -25,6 +26,7 @@ import { preview } from "../lib/redact.mjs";
 import { SECRET_NAMES, needSecret, readSecret } from "../lib/secrets.mjs";
 import { loadTeam } from "../lib/team.mjs";
 import { SYSTEM_PROMPT, compactAnswer, consensusTimestamp, score, taskPrompt, truthAt } from "../lib/verify.mjs";
+import { buildState } from "../../docs/lib/reputation.js";
 import { pay } from "./pay.mjs";
 
 const API_KEY = { anthropic: SECRET_NAMES.anthropic, gemini: SECRET_NAMES.gemini };
@@ -56,6 +58,7 @@ export async function round({
   openOptions,
   openImpl = openAgentAccounts,
   retryDelayMs = 10_000,
+  readBoardImpl = readBoard,
   code = codeVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")),
   runWorkerImpl = runWorker,
 } = {}) {
@@ -277,8 +280,28 @@ export async function round({
       if (mgr?.paid && peer?.passed && peer.worker.payout && same(mgr.answer, peer.answer)) {
         const fee = (reward * BigInt(Math.round(Number(so.share) * 100))) / 100n;
         out(`\n${so.manager} pays ${so.to} ${formatHbar(fee)} for confirming its answer, through ${so.via}`);
+        // The loop closes both ways: a hire's mandate is used only while it fits in what its manager may hand out *now*.
+        // A mandate signed during a good run is not used after the manager's leash shrinks below it.
+        let ceiling = null;
         try {
-          const p = await payGuarded({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, auto: auto ? { maxTinybars: fee } : null });
+          const { agents } = buildState(await readBoardImpl(config.mirror, config.board, { fetchImpl }), { boardAccount: config.operator });
+          const past = (agents.find((a) => a.name === so.manager)?.rounds ?? []).filter((x) => x.task !== task.id).map((x) => x.score);
+          const cap = companyCap([...past, mgr.measured.score]);
+          ceiling = { maxPerTx: cap.maxPerTx, dailyCap: cap.dailyCap };
+          out(`  ${so.manager} is ${cap.level}: it may hand out up to ${formatHbar(cap.maxPerTx)} per payment and ${formatHbar(cap.dailyCap)} a day`);
+        } catch (e) {
+          out(`  ✗ could not read ${so.manager}'s leash from the board (${preview(e?.message ?? String(e), 120)}): not paying through ${so.via} this round`);
+        }
+        try {
+          const p = ceiling ? await payGuarded({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, auto: auto ? { maxTinybars: fee } : null, ceiling }) : { ok: false };
+          if (p.paused) {
+            await post(
+              client,
+              config.board,
+              { type: "company", manager: so.manager, action: "paused", agent: so.via, task: task.id, mandate: p.paused, cap: { maxPerTx: ceiling.maxPerTx.toString(), dailyCap: ceiling.dailyCap.toString() } },
+              out,
+            );
+          }
           if (p.ok) {
             const confirmed = await confirmPaid(p);
             await post(

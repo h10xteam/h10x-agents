@@ -292,6 +292,45 @@ test("round payments share one Agent Accounts session, and retry once only when 
   assert.equal(twice.calls.filter((c) => c === "Verifier-A>0.0.9002").length, 2, "one retry at most");
 });
 
+test("a hire is paid through only while its mandate fits the manager's current leash, measured on the board", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const cfg = {
+    ...config,
+    workers: config.workers.map((w) => ({ ...w, payout: w.payout ?? "0.0.9002" })),
+    company: { secondOpinion: { manager: "Worker-Claude", via: "Scout-1", to: "Worker-Gemini", share: 0.2 } },
+  };
+  // the manager's past rounds on the board: score messages for earlier tasks
+  const history = (scores) =>
+    scores.flatMap((sc, i) => [
+      { sequence: 2 * i + 1, at: `${i}.0`, payer: config.operator, msg: { v: 1, type: "task", id: `t${i}`, workers: ["Worker-Claude"] } },
+      { sequence: 2 * i + 2, at: `${i}.1`, payer: config.operator, msg: { v: 1, type: "score", task: `t${i}`, agent: "Worker-Claude", score: sc, passed: sc >= 0.9 } },
+    ]);
+  const run = async ({ board, scout = { ok: true, result: { txId: "0.0.1@9.0" } } }) => {
+    const paid = [];
+    const sdk = fakeSdk();
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key", "gemini-key"]), home, sdk, fetchImpl, auto: true, retryDelayMs: 0,
+      runWorkerImpl: async () => ({ text: good, usage: null }),
+      readBoardImpl: async () => (board instanceof Error ? Promise.reject(board) : board),
+      payImpl: async (a) => (paid.push(a), a.mandate === "Scout-1" ? scout : { ok: true, result: { txId: `0.0.1@${paid.length}.0` } }),
+      out: () => {},
+    });
+    const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
+    return { scout: paid.find((p) => p.mandate === "Scout-1"), posted };
+  };
+  const proven = await run({ board: history(Array(9).fill(1)) });
+  assert.deepEqual(proven.scout.ceiling, { maxPerTx: 100_000_000n, dailyCap: 250_000_000n }, "Proven: half of 2 and 5 HBAR");
+  const fell = await run({ board: history([1, 1, 1, 1, 0.2]), scout: { ok: false, paused: { maxPerTx: "20000000", dailyCap: "100000000" } } });
+  assert.deepEqual(fell.scout.ceiling, { maxPerTx: 5_000_000n, dailyCap: 25_000_000n }, "a recent failure: back to half of Probation");
+  const paused = fell.posted.find((m) => m.action === "paused");
+  assert.deepEqual([paused.manager, paused.agent, paused.mandate.maxPerTx, paused.cap.maxPerTx], ["Worker-Claude", "Scout-1", "20000000", "5000000"]);
+  assert.ok(!fell.posted.some((m) => m.action === "second-opinion"));
+  const blind = await run({ board: new Error("mirror down") });
+  assert.equal(blind.scout, undefined, "no leash known: nothing paid through the hire");
+});
+
 test("workers retry a busy provider (429/5xx) and give up on other errors", async () => {
   let calls = 0;
   const replies = [

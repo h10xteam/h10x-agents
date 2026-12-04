@@ -56,6 +56,7 @@ export async function pay({
   auto = null, // { maxTinybars }: pay without asking, only up to that amount (on top of every mandate check)
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   reconcileDelayMs = 8_000,
+  ceiling = null, // { maxPerTx, dailyCap }: refuse a mandate whose own limits are above these (a manager's current leash)
 }) {
   if (tinybars <= 0n) throw new Error("The amount must be above zero");
   if (auto && tinybars > BigInt(auto.maxTinybars)) throw new Error(`Over the autopay limit of ${formatHbar(auto.maxTinybars)} per payment`);
@@ -75,6 +76,14 @@ export async function pay({
     const dest = allowlisted(m, to);
     const limit = (m.assets ?? []).find((a) => lower(a.asset) === HBAR);
     if (!limit) throw new Error(`${m.nickname} has no HBAR limit`);
+    if (ceiling && (BigInt(limit.maxPerTx) > BigInt(ceiling.maxPerTx) || BigInt(limit.dailyCap) > BigInt(ceiling.dailyCap))) {
+      out(
+        `✗ ${m.nickname} may spend ${formatHbar(limit.maxPerTx)} per payment and ${formatHbar(limit.dailyCap)} a day: above the ` +
+          `${formatHbar(ceiling.maxPerTx)} and ${formatHbar(ceiling.dailyCap)} its manager may hand out now. Not used until it is ` +
+          `re-signed within that. Nothing signed.`,
+      );
+      return { ok: false, paused: { maxPerTx: String(limit.maxPerTx), dailyCap: String(limit.dailyCap) } };
+    }
     const spend = (m.state?.assetSpend ?? []).find((a) => lower(a.asset) === HBAR);
     if (tinybars > BigInt(limit.maxPerTx)) throw new Error(`Over the per-payment limit of ${formatHbar(limit.maxPerTx)}`);
     if (spend && tinybars > BigInt(spend.spendable)) throw new Error(`Over what ${m.nickname} can still spend today: ${formatHbar(spend.spendable)}`);
