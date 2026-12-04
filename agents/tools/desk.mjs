@@ -75,7 +75,7 @@ export function printDesk(snap, out = console.log, { gasQ = 0, maxNavBps = DESK_
     out(`  ${c.symbol.padEnd(9)} ${f(c.weightBps / 100).padStart(6)}% / ${f(c.targetBps / 100).padStart(6)}%  ${signed(c.devBps / 100).padStart(6)}  ${c.isQuote ? "" : `pool ${Math.round(c.depthQ)} ${Q}`}`);
   }
   const maxValue = (maxNavBps / 10_000) * snap.nav.total;
-  out(`  Rebalance at ${Math.round(maxValue)} ${Q} (${f(maxNavBps / 100)}% of the index):`);
+  out(`  Rebalance at ${Math.floor(maxValue)} ${Q} (${f(maxNavBps / 100)}% of the index):`);
   for (const p of rebalancePairs(snap).slice(0, 4)) {
     const q = quoteRebalance(snap, p.sell, p.buy, Math.min(maxValue, p.needQ));
     if (q) out(`    ${p.sell} → ${p.buy}: ${Math.round(q.valueIn)} ${Q} costs ${f(q.costBps / 100)}% (${q.hops} hop${q.hops > 1 ? "s" : ""})`);

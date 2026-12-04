@@ -43,6 +43,9 @@ export function bestRebalance(snap, maxValue) {
   return best;
 }
 
+// A trade at the limit as the agent was told it (a whole number of quote tokens) is within the limit.
+export const overLimit = (value, maxValue) => value > Math.max(maxValue * 1.001, Math.ceil(maxValue));
+
 export function scoreRebalance(dec, snap, limit) {
   const Q = snap.quote.symbol;
   const maxValue = ((limit?.maxNavBps ?? 0) / BPS) * snap.nav.total;
@@ -57,7 +60,7 @@ export function scoreRebalance(dec, snap, limit) {
   const q = quoteRebalance(snap, dec.sell, dec.buy, dec.value);
   if (!q) return { score: 0, note: "unknown tokens or amount" };
   if (!slipOk(dec.slip)) return { score: 0, note: "slippage outside 0.1–3%" };
-  if (dec.value > maxValue * 1.001) return { score: 0, note: `over its limit of ${Math.round(maxValue)} ${Q}` };
+  if (overLimit(dec.value, maxValue)) return { score: 0, note: `over its limit of ${Math.floor(maxValue)} ${Q}` };
   if (q.overContract) return { score: 0, note: "over the vault's per-trade cap" };
   const sell = snap.components.find((c) => c.symbol === q.sell);
   const buy = snap.components.find((c) => c.symbol === q.buy);

@@ -6,6 +6,7 @@
 // minimum out from a fresh quote, deadline), confirmed with a consensus node's record, and measured afterwards.
 
 import { addr, addressArray, addressOf, arrayAt, big, bytesData, evmOf, idOfEvm, sameAddress, strip, uint, v2Path, words } from "./abi.mjs";
+import { overLimit } from "./desk-score.mjs";
 
 export const TSEL = {
   rebalanceV1: "22a912c6",
@@ -69,9 +70,10 @@ export async function planRebalance({ call, snap, dec, limit, agentEvm, nowS }) 
   const buy = snap.components.find((c) => c.symbol === dec.buy);
   if (!sell || !buy || sell === buy) problems.push("unknown tokens");
   const maxValue = (Number(limit?.maxNavBps ?? 0) / 10_000) * snap.nav.total;
-  if (!(dec.value > 0) || dec.value > maxValue * 1.001) problems.push(`value outside the limit of ${Math.round(maxValue)}`);
+  if (!(dec.value > 0) || overLimit(dec.value, maxValue)) problems.push(`value outside the limit of ${Math.floor(maxValue)}`);
   if (problems.length) return { ok: false, problems };
-  const amountIn = BigInt(Math.floor((dec.value / sell.price) * 10 ** sell.decimals));
+  const value = Math.min(dec.value, maxValue); // never more than the limit, even by a rounding
+  const amountIn = BigInt(Math.floor((value / sell.price) * 10 ** sell.decimals));
   const capIn = (BigInt(sell.balance) * BigInt(snap.vault.maxTradeBps)) / BPS;
   if (amountIn <= 0n || amountIn > capIn) return { ok: false, problems: ["over the vault's per-trade cap"] };
   const path = sell.isQuote || buy.isQuote ? [sell.evm, buy.evm] : [sell.evm, evmOf(snap.quote.id), buy.evm];

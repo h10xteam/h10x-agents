@@ -32,11 +32,12 @@ export function deskPrompt(snap, { agent, rebalance, keeper, gasQ }) {
   L.push("");
   L.push(
     `REBALANCE. Sell an overweight component and buy an underweight one through SaucerSwap V1 (via ${Q} unless one side is ${Q}; 0.3% fee per hop). ` +
-      `Your limit: ${Math.round(maxValue)} ${Q} per trade (${mode(rebalance)}). A good trade loses at most ${f(RULES.maxCostBps / 100)}% to fees and price impact ` +
-      "and does not overshoot the targets. Among good trades, the one that closes more of the gap within your limit is better. Quotes:",
+      `Your limit: ${Math.floor(maxValue)} ${Q} per trade (${mode(rebalance)}). A good trade loses at most ${f(RULES.maxCostBps / 100)}% to fees and price impact ` +
+      "and does not overshoot the targets. Among good trades, the one that closes more of the gap within your limit is better: the verifier compares " +
+      "your trade with the largest good trade available this hour, so the same size scores 1 and half of it 0.75. Quotes:",
   );
   for (const p of rebalancePairs(snap).slice(0, 5)) {
-    const cap = Math.min(maxValue, p.needQ);
+    const cap = Math.floor(Math.min(maxValue, p.needQ));
     const sizes = [0.25, 0.5, 1].map((k) => cap * k).filter((v) => v >= 1);
     const quotes = sizes.map((v) => quoteRebalance(snap, p.sell, p.buy, v)).filter(Boolean);
     if (!quotes.length) continue;

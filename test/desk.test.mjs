@@ -104,6 +104,10 @@ test("rebalance scores: hold, a good one-hop trade, the wrong way, over the limi
   const big = scoreRebalance(trade("tWBTC", "tBONZO", 2_500), s, { maxNavBps: 100 });
   assert.equal(big.score, 0.2, big.note);
   assert.equal(scoreRebalance({ action: "invalid" }, s, TRUSTED).score, 0);
+  // the limit as the agent sees it is a whole number: a trade at the rounded-up limit is still within it
+  const maxValue = (TRUSTED.maxNavBps / 10_000) * s.nav.total;
+  assert.ok(scoreRebalance(trade("tWHBAR", "tBONZO", Math.ceil(maxValue)), s, TRUSTED).score > 0.9);
+  assert.equal(scoreRebalance(trade("tWHBAR", "tBONZO", Math.ceil(maxValue) + 1), s, TRUSTED).score, 0);
 });
 
 test("keeper scores: hold while something pays, the best trade, the wrong way, over the limit", async () => {
@@ -153,7 +157,8 @@ test("the desk prompt gives the numbers, the agent's limits and the reply format
   const s = await snapNow();
   const p = deskPrompt(s, { agent: "Worker-Claude", rebalance: deskAutonomy([], "rebalance"), keeper: deskAutonomy([], "keeper"), gasQ: 0.7 });
   assert.match(p, /NAV 10\.72\d\d tWHBAR per H10X/);
-  assert.match(p, /Your limit: 274 tWHBAR per trade \(Probation: on paper/);
+  assert.match(p, /Your limit: 273 tWHBAR per trade \(Probation: on paper/, "the limit is rounded down, never up");
+  assert.match(p, /the same size scores 1 and half of it 0\.75/);
   assert.match(p, /Your limit: 20 H10X \(Probation: on paper/);
   assert.match(p, /sell tWHBAR → buy tBONZO \(1 hop/);
   assert.match(p, /closes more of the gap within your limit is better/);
