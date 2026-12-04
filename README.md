@@ -290,6 +290,33 @@ Every account here is controlled by the H10X team. Payments between them are tes
 ERC-8004 reputation and validation here are H10X's measurement, given by the board account. Read them filtered by
 that address (as client and as validator), as ERC-8004 recommends.
 
+## How the team directed it
+
+The team set the direction and the rules; the coding assistants wrote code to them. The decisions that shaped
+H10X Agents:
+
+- **The question.** Agent Accounts already decide how much an agent may spend. We chose to build what decides whether
+  it has earned it, measured on the network.
+- **Earned autonomy.** Limits grow with measured results and a failure cuts them back, in three levels (Probation,
+  Trusted, Proven) with the limits in the table above.
+- **Paid on proof, with no human in the loop.** The verifier pays automatically from its mandate, inside its limits,
+  and a payment counts only once a consensus node's record confirms it.
+- **Agents hire agents.** A worker can hire another agent with a smaller mandate inside its own, never above half of
+  what it has earned.
+- **The desk starts on paper.** We picked two jobs on our own index, rebalancer and keeper, each on paper until the
+  agent earns the level for real trades. The vault's owner then gave the rebalancer role with one signature from
+  HashPack.
+- **Paying for data.** We added x402 so that each agent pays for the desk brief from what it has earned, and made a
+  paid brief a condition for a real trade.
+- **Hard limits.** Testnet only. The vault has no withdrawal function and its owner key never touches our server.
+  Agent keys stay on our server as systemd credentials, and every commit goes through a gate that refuses keys and
+  e-mail addresses.
+- **Retiring an agent.** We retired the Gemini worker when its free API tier kept failing, and kept its scores on the
+  board.
+- **Live runs drove the fixes.** Every change ran on testnet before the next one. When live desk rounds showed the
+  trade limit rounded up in the prompt, or an after-trade reading taken before the mirror node had the trade, we had
+  them fixed; the scores already on the board stay as they were.
+
 ## AI assistance
 
 AI coding assistants wrote most of the code in `agents/`, `docs/` and `test/`, and drafts of this README, working under
