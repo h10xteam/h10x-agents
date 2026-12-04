@@ -33,7 +33,7 @@ export function deskPrompt(snap, { agent, rebalance, keeper, gasQ }) {
   L.push(
     `REBALANCE. Sell an overweight component and buy an underweight one through SaucerSwap V1 (via ${Q} unless one side is ${Q}; 0.3% fee per hop). ` +
       `Your limit: ${Math.round(maxValue)} ${Q} per trade (${mode(rebalance)}). A good trade loses at most ${f(RULES.maxCostBps / 100)}% to fees and price impact ` +
-      "and does not overshoot the targets. Quotes:",
+      "and does not overshoot the targets. Among good trades, the one that closes more of the gap within your limit is better. Quotes:",
   );
   for (const p of rebalancePairs(snap).slice(0, 5)) {
     const cap = Math.min(maxValue, p.needQ);
@@ -45,7 +45,7 @@ export function deskPrompt(snap, { agent, rebalance, keeper, gasQ }) {
   L.push("");
   L.push(
     `KEEPER. If H10X trades above NAV, issue new H10X from components and sell it in the pool; if below, buy it in the pool and redeem it. ` +
-      `Gas is about ${f(gasQ, 1)} ${Q} per operation. Your limit: ${maxShares} H10X (${mode(keeper)}). Edge after fees and gas, in ${Q}:`,
+      `Gas is about ${f(gasQ, 1)} ${Q} per operation. Your limit: ${maxShares} H10X (${mode(keeper)}). The size with the largest positive edge is best; hold when none pays. Edge after fees and gas, in ${Q}:`,
   );
   for (const r of keeperRows(snap, gasQ).filter((x) => x.shares <= maxShares)) {
     L.push(`- ${r.shares} H10X: issue and sell ${signed(r.issueEdge)}; buy and redeem ${signed(r.redeemEdge)}`);

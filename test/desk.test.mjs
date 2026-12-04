@@ -156,6 +156,8 @@ test("the desk prompt gives the numbers, the agent's limits and the reply format
   assert.match(p, /Your limit: 274 tWHBAR per trade \(Probation: on paper/);
   assert.match(p, /Your limit: 20 H10X \(Probation: on paper/);
   assert.match(p, /sell tWHBAR → buy tBONZO \(1 hop/);
+  assert.match(p, /closes more of the gap within your limit is better/);
+  assert.match(p, /largest positive edge is best; hold when none pays/);
   assert.match(p, /"keeper":\{"action":"issue_and_sell, buy_and_redeem or hold"/);
   assert.ok(!/40 H10X:/.test(p), "only the sizes within its limit");
   assert.match(DESK_SYSTEM, /holding is a valid decision/);
