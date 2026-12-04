@@ -78,3 +78,23 @@ tr:last-child td { border-bottom: 0; }
 .ok-text { color: var(--accent); }
 .badge.retired { color: var(--muted); }
 .retired-note { font-size: 13px; margin-top: 6px; }
+
+/* The desk */
+.desk-intro { max-width: 760px; margin: -4px 0 14px; }
+.desk-figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px; }
+.desk-figures div { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.desk-figures b { font-size: 26px; letter-spacing: -.01em; }
+.desk-figures small { color: var(--muted); font-size: 12px; }
+.desk-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; align-items: start; }
+table.weights td, table.weights th { padding: 6px 12px; }
+.desk-levels { display: flex; flex-direction: column; gap: 10px; }
+.desk-agent { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.desk-job { font-size: 14px; }
+.desk-dec { white-space: normal; min-width: 240px; max-width: 360px; margin-bottom: 6px; }
+.desk-dec small { display: block; color: var(--muted); font-size: 12px; }
+.warn-text { color: var(--warn); }
+@media (max-width: 760px) {
+  .desk-grid { grid-template-columns: 1fr; }
+  .desk-figures { grid-template-columns: 1fr 1fr 1fr; }
+  .desk-figures b { font-size: 20px; }
+}

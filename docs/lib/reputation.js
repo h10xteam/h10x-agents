@@ -42,10 +42,32 @@ export function autonomy(scores) {
   return { ...LEVELS[level], reputation, rounds: n, why, next };
 }
 
+// The desk: two jobs on the H10X Index testnet vault, each with its own record. Same thresholds as the leash, but a
+// new job starts from nothing: on Probation an agent's decisions are only on paper; real trades come with the level.
+//   Rebalancer  Trusted: up to 0.10% of the index per trade · Proven: up to 0.25%
+//   Keeper      Trusted: up to 10 H10X per operation        · Proven: up to 25 H10X
+export const DESK_JOBS = {
+  rebalance: { label: "Rebalancer", limits: [null, { maxNavBps: 10 }, { maxNavBps: 25 }] },
+  keeper: { label: "Keeper", limits: [null, { maxShares: 10 }, { maxShares: 25 }] },
+};
+
+export function deskAutonomy(scores, job) {
+  const a = autonomy(scores);
+  const limits = DESK_JOBS[job].limits;
+  return { level: a.level, name: a.name, reputation: a.reputation, rounds: a.rounds, why: a.why, next: a.next, paper: !limits[a.level], limit: limits[a.level] ?? limits[1] };
+}
+
+export function deskLimitText(limit) {
+  if (!limit) return "";
+  if (limit.maxNavBps !== undefined) return `up to ${(limit.maxNavBps / 100).toFixed(2)}% of the index per trade`;
+  return `up to ${limit.maxShares} H10X per operation`;
+}
+
 // Board messages ({ sequence, at, payer, msg }) → agents and tasks. Only messages paid by the board account count.
 export function buildState(messages, { boardAccount } = {}) {
   const agents = new Map();
   const tasks = new Map();
+  const desks = new Map();
   const agent = (name) => {
     if (!agents.has(name)) agents.set(name, { name, provider: null, model: null, payout: null, erc8004: null, rounds: [], company: [] });
     return agents.get(name);
@@ -58,6 +80,16 @@ export function buildState(messages, { boardAccount } = {}) {
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
       agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null, mandate: msg.mandate ?? null });
+    } else if (msg.type === "desk" && msg.id) {
+      desks.set(msg.id, {
+        id: msg.id, at, sequence, nav: Number(msg.nav), price: Number(msg.price), premiumBps: Number(msg.premiumBps), teBps: Number(msg.teBps),
+        w: msg.w ?? {}, paused: !!msg.paused, rebalancer: msg.rebalancer ?? null, code: /^[0-9a-f]{40}$/.test(msg.code ?? "") ? msg.code : null, agents: {},
+      });
+    } else if (["decision", "desk-score", "trade"].includes(msg.type) && msg.desk && desks.has(msg.desk) && msg.agent) {
+      const r = (desks.get(msg.desk).agents[msg.agent] ??= { agent: msg.agent, trades: [] });
+      if (msg.type === "decision") Object.assign(r, { model: msg.model ?? null, rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null, ms: msg.ms ?? null, tokens: msg.tokens ?? null, error: msg.error ?? null });
+      if (msg.type === "desk-score") Object.assign(r, { scores: { rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null } });
+      if (msg.type === "trade") r.trades.push({ job: msg.job, txId: msg.txId ?? null, confirmed: msg.confirmed ?? null, before: msg.before ?? null, after: msg.after ?? null, got: msg.got ?? null, note: msg.note ?? null });
     } else if (msg.type === "task" && msg.id) {
       tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], code: /^[0-9a-f]{40}$/.test(msg.code ?? "") ? msg.code : null, results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {
@@ -97,8 +129,17 @@ export function buildState(messages, { boardAccount } = {}) {
     a.avgTokens = counted.length ? Math.round(avg(counted.map((r) => r.tokens))) : null;
     a.autonomy = autonomy(scores);
   }
+  const deskList = [...desks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0));
+  for (const a of agents.values()) {
+    const record = (job) => deskList.map((d) => d.agents[a.name]?.scores?.[job]?.score).filter((s) => typeof s === "number");
+    a.desk = { rebalance: deskAutonomy(record("rebalance"), "rebalance"), keeper: deskAutonomy(record("keeper"), "keeper") };
+  }
   const order = (a) => (a.status === "retired" ? 1 : 0);
-  return { agents: [...agents.values()].sort((x, y) => order(x) - order(y)), tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)) };
+  return {
+    agents: [...agents.values()].sort((x, y) => order(x) - order(y)),
+    tasks: [...tasks.values()].sort((x, y) => (x.sequence ?? 0) - (y.sequence ?? 0)),
+    desks: deskList,
+  };
 }
 
 // First 16 hex digits of a secp256k1 public key's X coordinate, compressed (0x02/0x03…) or not (0x04…), even if cut short.

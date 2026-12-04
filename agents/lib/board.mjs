@@ -3,7 +3,7 @@
 
 export const BOARD_MEMO = "H10X Agents board v1";
 export const MAX_BYTES = 1024; // one HCS message, no chunking
-export const TYPES = ["hello", "agent", "task", "result", "score", "payment", "feedback", "validation", "company"];
+export const TYPES = ["hello", "agent", "task", "result", "score", "payment", "feedback", "validation", "company", "desk", "decision", "desk-score", "trade"];
 
 export function encodeMessage(msg) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) throw new Error("A board message is a JSON object");

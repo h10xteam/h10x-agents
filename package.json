@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Agents that earn what they spend: H10X measures on Hedera whether an agent has earned its Agent Accounts allowance.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"

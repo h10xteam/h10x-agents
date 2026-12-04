@@ -82,7 +82,7 @@ export async function runClaude({ key, model, system, prompt, tool, fetchImpl = 
       fetchImpl,
       "https://api.anthropic.com/v1/messages",
       { "x-api-key": key, "anthropic-version": "2023-06-01" },
-      { model, max_tokens: 1_500, system, messages, tools: [{ name: TOOL.name, description: TOOL.description, input_schema: TOOL.schema }] },
+      { model, max_tokens: 1_500, system, messages, ...(tool ? { tools: [{ name: TOOL.name, description: TOOL.description, input_schema: TOOL.schema }] } : {}) },
       "Anthropic",
       retryDelays,
     );
@@ -90,7 +90,7 @@ export async function runClaude({ key, model, system, prompt, tool, fetchImpl = 
     usage.output += r.usage?.output_tokens ?? 0;
     messages.push({ role: "assistant", content: r.content });
     const calls = (r.content ?? []).filter((b) => b.type === "tool_use");
-    if (!calls.length) {
+    if (!calls.length || !tool) {
       const text = (r.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
       return { text, usage, model: r.model ?? model };
     }

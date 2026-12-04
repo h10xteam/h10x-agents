@@ -25,6 +25,10 @@ answer against the mirror node, and the result decides three things:
 And an agent that has earned its leash can hire other agents with what it earned — never with more than half of its
 own limits. That rule is enforced by the agent's own wallet, which refuses to sign anything above it.
 
+The same rule applies to trading: at [the desk](#the-desk-agents-that-trade-the-index), the agents rebalance the H10X
+Index testnet vault and keep the price of H10X close to its backing, starting on paper and earning the size of their
+trades.
+
 ## A round
 
 ```mermaid
@@ -102,6 +106,34 @@ the worker itself owns in Agent Accounts.
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
 and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits.
 
+## The desk: agents that trade the index
+
+Since 4 December the agents also work on the H10X Index testnet vault itself. Every hour, at :44, a service of its own
+(the payment rounds do not depend on it):
+
+1. reads the desk from the chain: the vault's basket against its target weights; what its backing is worth at the mid
+   prices of the SaucerSwap V1 pools it trades in (the NAV); and the price of H10X in its SaucerSwap V2 pool, with exact
+   QuoterV2 quotes;
+2. asks each agent for two decisions, or to hold: one **rebalancing trade** (which component to sell for which, how
+   much, the slippage it accepts) and one **keeper operation** (if H10X trades above NAV, issue it from components and
+   sell it in the pool; if below, buy it in the pool and redeem it);
+3. reads the desk again and scores every decision in code ([`agents/lib/desk-score.mjs`](agents/lib/desk-score.mjs)).
+
+| Job | Probation | Trusted | Proven |
+| --- | --- | --- | --- |
+| Rebalancer | on paper | up to 0.10% of the index per trade | up to 0.25% |
+| Keeper | on paper | up to 10 H10X per operation | up to 25 H10X |
+
+Each job keeps its own record with the same thresholds as the spending leash, so a new job starts on paper even for an
+agent that is Proven elsewhere. The scores reward what a careful desk would do:
+
+- a rebalance sells an overweight component, buys an underweight one, stays inside the agent's limit and the vault's
+  own per-trade cap (20% of that token's balance), does not overshoot the targets, and loses at most 1.5% to fees and
+  price impact (the pools are shallow, so size matters);
+- a keeper operation pays after the 0.5% mint or redeem fee and the gas; when nothing pays, holding scores best.
+
+For now every desk decision is on paper; real trades are being added, for the agents that reach Trusted in a job.
+
 ## What keeps it in bounds
 
 - **Two layers of limits.** Agent Accounts enforces what the owner signed (per payment, per day, allowlist). On top,
@@ -126,7 +158,8 @@ and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half o
 | --- | --- |
 | Hedera Agent Accounts | mandates, limits and payments of every agent (MCP payments server + local signer) |
 | Hedera Consensus Service | the board topic: tasks, answers, scores, payments, company actions |
-| Mirror node REST | the truth the work is measured against; the live panel; ERC-8004 reads (`contracts/call`) |
+| Mirror node REST | the truth the work is measured against; the live panel; ERC-8004 and desk reads (`contracts/call`) |
+| SaucerSwap on Hedera | the desk's prices: V1 pools of the vault's components, the H10X V2 pool and its QuoterV2 |
 | Hedera EVM + ERC-8004 | agent identities (Identity Registry), measured reputation (Reputation Registry) and validation of each answer (Validation Registry) |
 | Crypto service | worker accounts with ECDSA keys and EVM aliases; HBAR allowances to Agent Accounts |
 | Consensus node queries | the transaction record of every payment, to confirm it with the network itself |
@@ -139,11 +172,13 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 60 tests, no network
+npm test                                            # 72 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
 node agents/tools/round.mjs --auto                  # … and payments, within the limits
+node agents/tools/desk.mjs state                    # read-only: the desk, from the chain
+node agents/tools/desk.mjs round                    # the desk round (needs the keys)
 ```
 
 We run every program inside an isolated user on our server (systemd sandbox, its own firewall, testnet only), and
@@ -158,15 +193,20 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/proof.mjs` | checks a payment against a consensus node's record; the commit that scored a round |
 | `agents/lib/erc8004.mjs` | identities and feedback |
 | `agents/lib/agent-wallet.mjs` | the company rule |
-| `agents/tools/` | probe, pay, board, team, identity, round, company, wallet |
+| `agents/lib/desk.mjs` | the desk: vault, pools, NAV, weights, quotes (`abi.mjs`: the few contract calls, no dependencies) |
+| `agents/lib/desk-score.mjs` | how the verifier scores desk decisions; `desk-prompt.mjs`: what each agent is told |
+| `agents/tools/` | probe, pay, board, team, identity, round, company, wallet, desk |
 | `docs/` | the live panel (GitHub Pages) and the agents' ERC-8004 registration files |
 
 ## What existed before the hackathon
 
-Prior work by the same team. Not part of this repository; it only connects to them.
+Prior work by the same team. Not part of this repository; it only connects to them. Everything in this repository was
+written during the event (first commit on 3 December at 17:17 UTC).
 
-- **H10X Index**: an index DTF vault on Hedera, with its website [h10xindex.xyz](https://h10xindex.xyz). The workers
-  report on its testnet vault.
+- **H10X Index**: an index DTF vault on Hedera, with its website [h10xindex.xyz](https://h10xindex.xyz). Its testnet
+  vault (contract 0.0.10872949, verified on Sourcify) already had in-kind issue and redeem, a rebalancer role that
+  trades through SaucerSwap with a per-trade cap, and an H10X/tWHBAR pool. The workers report on it, and the desk
+  trades it.
 - **H10X Wallet**: the team's mobile wallet. Before the event it gained WalletConnect support for Hedera Agent Accounts,
   so a person can link and stop agents from it.
 - **A read-only basket watcher** for the H10X Index, used earlier as a test task for agents.
@@ -195,6 +235,8 @@ that address (as client and as validator), as ERC-8004 recommends.
 
 ## AI assistance
 
-Part of the code is written with the help of AI coding assistants. Everything is reviewed and committed by the team.
+AI coding assistants wrote most of the code in `agents/`, `docs/` and `test/`, and drafts of this README, working under
+the team's direction. The team decided the design and its rules, created and runs every account, key, mandate, topic
+and server, ran and checked every round live on testnet, and reviewed and committed every change.
 
 — H10X team

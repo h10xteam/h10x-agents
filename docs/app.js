@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
 import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js";
-import { buildState, fetchBoard, hbar } from "./lib/reputation.js";
+import { buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
@@ -101,13 +101,73 @@ function roundsTable(tasks, agents) {
   return head + (rows.join("") || `<tr><td class="muted" colspan="${names.length + 1}">No rounds yet.</td></tr>`);
 }
 
+// The desk: the latest view of the vault and the pool, each agent's level per job, and every desk round
+const signedPct = (bps) => `${bps >= 0 ? "+" : ""}${(bps / 100).toFixed(2)}%`;
+const deskBadge = (label, a) =>
+  `<span class="desk-job"><span class="muted">${label}</span> <span class="badge l${a.level}">${esc(a.name)}</span> <small class="muted">${a.paper ? "on paper" : esc(deskLimitText(a.limit))} · ${a.rounds} decision(s)</small></span>`;
+
+function deskNow(desks, agents) {
+  const d = desks.at(-1);
+  if (!d) return `<p class="muted">No desk rounds yet.</p>`;
+  const rows = Object.entries(d.w)
+    .map(([sym, [w, t]]) => {
+      const dev = (w - t) / 100;
+      const cls = Math.abs(dev) < 0.5 ? "" : dev > 0 ? "warn-text" : "ko-text";
+      return `<tr><td>${esc(sym)}</td><td>${(w / 100).toFixed(2)}%</td><td class="muted">${(t / 100).toFixed(2)}%</td><td class="${cls}">${dev >= 0 ? "+" : ""}${dev.toFixed(2)}</td></tr>`;
+    })
+    .join("");
+  const levels = agents
+    .filter((a) => a.status !== "retired" && desks.some((x) => x.agents[a.name]))
+    .map((a) => `<div class="desk-agent"><b>${esc(a.name)}</b>${deskBadge("Rebalancer", a.desk.rebalance)}${deskBadge("Keeper", a.desk.keeper)}</div>`)
+    .join("");
+  return `<div class="desk-figures">
+      <div><span class="muted">NAV</span><b>${d.nav.toFixed(4)}</b><small>tWHBAR per H10X, at the pools' mid prices</small></div>
+      <div><span class="muted">H10X in its pool</span><b>${d.price.toFixed(4)}</b><small>${signedPct(d.premiumBps)} against NAV</small></div>
+      <div><span class="muted">Off target</span><b>${(d.teBps / 100).toFixed(2)}</b><small>points from the target weights</small></div>
+    </div>
+    <div class="desk-grid">
+      <div class="table-wrap"><table class="weights"><tr><th>Component</th><th>Weight</th><th>Target</th><th>Points</th></tr>${rows}</table></div>
+      <div class="desk-levels">${levels || `<p class="muted">No decisions yet.</p>`}</div>
+    </div>`;
+}
+
+function deskDecision(job, dec, sc) {
+  if (!dec) return "";
+  const what =
+    dec.action === "trade" ? `${esc(dec.sell)} → ${esc(dec.buy)}, ${Math.round(dec.value)} tWHBAR`
+    : dec.action === "issue_and_sell" ? `issue and sell ${esc(dec.shares)} H10X`
+    : dec.action === "buy_and_redeem" ? `buy and redeem ${esc(dec.shares)} H10X`
+    : esc(dec.action);
+  const score = sc && typeof sc.score === "number" ? `<span class="score ${sc.score >= 0.9 ? "ok" : sc.score < 0.5 ? "ko" : ""}">${sc.score.toFixed(2)}</span> <span class="muted">${esc(sc.mode ?? "")}</span>` : `<span class="muted">not scored</span>`;
+  return `<div class="desk-dec"><span class="muted">${job}</span> ${what} · ${score}${dec.why ? `<small>“${esc(dec.why)}”</small>` : ""}${sc?.note ? `<small>${esc(sc.note)}</small>` : ""}</div>`;
+}
+
+function deskRoundsTable(desks, agents) {
+  const names = agents.filter((a) => a.status !== "retired" && desks.some((d) => d.agents[a.name])).map((a) => a.name);
+  const head = `<tr><th>Desk</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr>`;
+  const rows = [...desks].reverse().slice(0, 24).map((d) => {
+    const cells = names.map((n) => {
+      const r = d.agents[n];
+      if (!r) return `<td class="cell muted">—</td>`;
+      if (r.error && !r.rebalance) return `<td class="cell"><span class="ko-text">✗</span> <small>${esc(r.error)}</small></td>`;
+      const trades = (r.trades ?? []).map((t) => { const l = txLink(t.txId); return `<small>${esc(t.job)} trade${l ? ` · <a href="${l}">tx</a>` : ""}${proofMark(t)}</small>`; }).join("");
+      return `<td class="cell">${deskDecision("Rebalance:", r.rebalance, r.scores?.rebalance)}${deskDecision("Keeper:", r.keeper, r.scores?.keeper)}${trades}</td>`;
+    });
+    const code = d.code ? `<small>scored by code <a href="${REPO}/commit/${esc(d.code)}">${esc(d.code.slice(0, 7))}</a></small>` : "";
+    return `<tr><td class="cell"><b>${esc(d.id)}</b><small>${when(d.at)}</small><small>NAV ${d.nav.toFixed(4)} · pool ${signedPct(d.premiumBps)} · off target ${(d.teBps / 100).toFixed(2)}</small>${code}</td>${cells.join("")}</tr>`;
+  });
+  return head + (rows.join("") || `<tr><td class="muted" colspan="${names.length + 1}">No desk rounds yet.</td></tr>`);
+}
+
 async function refresh() {
   const status = document.getElementById("status");
   const text = document.getElementById("status-text");
   try {
     const messages = await fetchBoard(MIRROR, BOARD);
-    const { agents, tasks } = buildState(messages, { boardAccount: BOARD_ACCOUNT });
+    const { agents, tasks, desks } = buildState(messages, { boardAccount: BOARD_ACCOUNT });
     document.getElementById("agents").innerHTML = agents.length ? agents.map(agentCard).join("") : `<p class="muted">No agents yet.</p>`;
+    document.getElementById("desk-now").innerHTML = deskNow(desks, agents);
+    document.querySelector("#desk-rounds tbody").innerHTML = deskRoundsTable(desks, agents);
     document.querySelector("#rounds tbody").innerHTML = roundsTable(tasks, agents);
     status.className = "status live";
     fillOnChain();
