@@ -109,6 +109,17 @@ export function fakeSdk() {
     setAccountId(v) { return this.set("account", v); }
     setTokenIds(v) { return this.set("tokens", v); }
   }
+  // An x402 payment: built and signed here, submitted by the facilitator (never by us)
+  class TransferTransaction {
+    constructor() { this.hbar = []; this.signers = []; this.frozen = false; }
+    addHbarTransfer(account, amount) { this.hbar.push([String(account), String(amount)]); return this; }
+    setTransactionId(id) { this.txId = String(id); return this; }
+    setNodeAccountIds(list) { this.nodes = list.map(String); return this; }
+    freeze() { this.frozen = true; return this; }
+    async sign(k) { this.signers.push(k?.worker ?? "operator"); return this; }
+    toBytes() { return Buffer.from(JSON.stringify({ kind: "transfer", hbar: this.hbar, txId: this.txId, nodes: this.nodes, frozen: this.frozen, signers: this.signers })); }
+  }
+  let generatedTx = 0;
   class AccountAllowanceApproveTransaction extends Tx {
     constructor() { super("allowances"); this.fields.list = []; }
     approveTokenAllowance(token, owner, spender, amount) { this.fields.list.push([token, owner, spender, amount]); return this; }
@@ -120,7 +131,8 @@ export function fakeSdk() {
     TokenId: { fromString: (s) => s },
     asked,
     TransactionRecordQuery,
-    TransactionId: { fromString: (s) => s },
+    TransactionId: { fromString: (s) => s, generate: (account) => `${account}@1796400${++generatedTx}.000000000` },
+    TransferTransaction,
     failContracts(v = true) { failContract = v; },
     ContractFunctionParameters,
     ContractExecuteTransaction,

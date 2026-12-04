@@ -90,10 +90,17 @@ export function buildState(messages, { boardAccount } = {}) {
         id: msg.id, at, sequence, nav: Number(msg.nav), price: Number(msg.price), premiumBps: Number(msg.premiumBps), teBps: Number(msg.teBps),
         w: msg.w ?? {}, paused: !!msg.paused, rebalancer: msg.rebalancer ?? null, code: /^[0-9a-f]{40}$/.test(msg.code ?? "") ? msg.code : null, agents: {},
       });
-    } else if (["decision", "desk-score", "trade"].includes(msg.type) && msg.desk && desks.has(msg.desk) && msg.agent) {
+    } else if (["decision", "desk-score", "trade", "purchase"].includes(msg.type) && msg.desk && desks.has(msg.desk) && msg.agent) {
       const r = (desks.get(msg.desk).agents[msg.agent] ??= { agent: msg.agent, trades: [] });
       if (msg.type === "decision") Object.assign(r, { model: msg.model ?? null, rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null, ms: msg.ms ?? null, tokens: msg.tokens ?? null, error: msg.error ?? null });
       if (msg.type === "desk-score") Object.assign(r, { scores: { rebalance: msg.rebalance ?? null, keeper: msg.keeper ?? null } });
+      if (msg.type === "purchase") {
+        r.purchase = {
+          via: msg.via ?? "x402", what: msg.what ?? null, tinybars: Number(msg.tinybars ?? 0), payTo: msg.payTo ?? null, txId: msg.txId ?? null,
+          facilitator: msg.facilitator ?? null, confirmed: msg.confirmed ?? null, error: msg.error ?? null,
+          ok: !msg.error && !!msg.confirmed && !msg.confirmed.problems,
+        };
+      }
       if (msg.type === "trade") {
         r.trades.push({
           job: msg.job, action: msg.action ?? null, sell: msg.sell ?? null, buy: msg.buy ?? null, shares: msg.shares ?? null, edge: msg.edge ?? null,
@@ -143,6 +150,8 @@ export function buildState(messages, { boardAccount } = {}) {
   for (const a of agents.values()) {
     const record = (job) => deskList.map((d) => d.agents[a.name]?.scores?.[job]?.score).filter((s) => typeof s === "number");
     a.desk = { rebalance: deskAutonomy(record("rebalance"), "rebalance"), keeper: deskAutonomy(record("keeper"), "keeper") };
+    const bought = deskList.map((d) => d.agents[a.name]?.purchase).filter((p) => p?.ok);
+    a.x402 = { count: bought.length, tinybars: bought.reduce((s, p) => s + p.tinybars, 0) };
   }
   const order = (a) => (a.status === "retired" ? 1 : 0);
   return {

@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
-import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=29";
-import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=29";
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=30";
+import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=30";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
@@ -60,10 +60,13 @@ function totals({ agents, tasks, desks }) {
   }
   let decisions = 0;
   let trades = 0;
+  let bought = 0;
+  let spent = 0;
   for (const d of desks) {
     for (const r of Object.values(d.agents)) {
       decisions += (r.rebalance ? 1 : 0) + (r.keeper ? 1 : 0);
       for (const t of r.trades ?? []) if (t.confirmed) (trades++, confirmed++);
+      if (r.purchase?.ok) (bought++, (spent += r.purchase.tinybars), confirmed++);
     }
   }
   const tile = (k, v) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`;
@@ -74,6 +77,8 @@ function totals({ agents, tasks, desks }) {
     tile("ERC-8004 records", erc),
     tile("Desk decisions", decisions),
     tile("Real trades", trades),
+    tile("Bought over x402", bought ? `${bought} · ${hb(spent)}` : "—"),
+    tile("Agents at work", agents.filter((a) => a.status !== "retired").length),
   ].join("");
 }
 
@@ -184,7 +189,7 @@ function agentCard(a) {
     </dl>
     ${retired ? "" : `<div class="agent-block"><span class="k">Earned spending limit</span><span class="limit-big">${hb(au.maxPerTx)} per payment · ${hb(au.dailyCap)} a day</span>
       <span class="small">${esc(au.why)}. Next: ${esc(au.next)}. Paid into ${acctLink(a.payout)}.</span></div>`}
-    ${!retired && (a.desk.rebalance.rounds || a.desk.keeper.rounds) ? `<div class="agent-block"><span class="k">At the desk</span><div class="jobs">${deskJob("Rebalancer", a.desk.rebalance)}${deskJob("Keeper", a.desk.keeper)}</div></div>` : ""}
+    ${!retired && (a.desk.rebalance.rounds || a.desk.keeper.rounds) ? `<div class="agent-block"><span class="k">At the desk</span><div class="jobs">${deskJob("Rebalancer", a.desk.rebalance)}${deskJob("Keeper", a.desk.keeper)}</div>${a.x402?.count ? `<span class="small">Bought ${a.x402.count} desk brief(s) over x402 for ${hb(a.x402.tinybars)}, from what it earned.</span>` : ""}</div>` : ""}
     ${company.length ? `<div class="agent-block"><span class="k">Agent company${opinions.length ? ` · ${opinions.length} second opinions paid` : ""}</span>
       <ul class="feed">${company.slice(-3).reverse().map((c) => `<li class="${c.ok ? "ok-item" : "ko-item"}">${c.html}</li>`).join("")}</ul></div>` : ""}
     ${a.erc8004 ? `<div class="agent-block erc" data-agent="${esc(a.erc8004.agentId)}"><span class="k">ERC-8004 on Hedera · <a href="${HASHSCAN}/contract/${IDENTITY_REGISTRY}">agent #${esc(a.erc8004.agentId)}</a></span>
@@ -240,6 +245,14 @@ function decisionRow(label, job, dec, sc) {
     <div class="side">${scoreBox(sc?.score)}${sc ? mode : ""}</div></div>`;
 }
 
+// What the agent paid for the brief it decided on: x402, from its own account, confirmed by a consensus node.
+function purchaseLine(p) {
+  if (!p) return "";
+  const l = txLink(p.txId);
+  if (!p.ok) return `<div class="buy ko-line"><span class="pill is-down">x402</span><span>Could not buy the desk brief${p.error ? `: ${esc(p.error)}` : ""}. Its trades stay on paper this hour.</span></div>`;
+  return `<div class="buy"><span class="pill is-active">x402</span><span>Paid ${hb(p.tinybars)} from its own account for the desk brief · settled by ${esc(p.facilitator ?? "the facilitator")} · <span class="ok" title="The record from consensus node ${esc(p.confirmed?.by ?? "")} shows this exact transfer">✓ confirmed by the network</span>${l ? ` · <a href="${l}">tx</a>` : ""}</span></div>`;
+}
+
 function decisions(d, agents) {
   const byName = new Map(agents.map((a) => [a.name, a]));
   const rows = Object.values(d.agents)
@@ -247,6 +260,7 @@ function decisions(d, agents) {
     .map((r) => {
       if (r.error && !r.rebalance) return `<div class="dec-agent"><div class="dec-who">${avatar(r.agent)}<b>${esc(r.agent)}</b></div><p class="ko">✗ ${esc(r.error)}</p></div>`;
       return `<div class="dec-agent"><div class="dec-who">${avatar(r.agent)}<b>${esc(r.agent)}</b><span class="small">${esc(r.model ?? "")}</span></div>
+        ${purchaseLine(r.purchase)}
         ${decisionRow("Rebalance", "rebalance", r.rebalance, r.scores?.rebalance)}${decisionRow("Keeper", "keeper", r.keeper, r.scores?.keeper)}</div>`;
     });
   return rows.join("") || `<p class="small">No decisions in this desk round yet.</p>`;
@@ -294,7 +308,8 @@ function deskRoundsTable(desks, agents) {
       const r = d.agents[n];
       if (!r) return `<td class="small">—</td>`;
       const tr = (r.trades ?? []).filter((t) => t.confirmed).length;
-      return `<td><small>Rebalance</small>${mark(r.scores?.rebalance)}<small>Keeper</small>${mark(r.scores?.keeper)}${tr ? `<small class="ok">✓ ${tr} real trade(s)</small>` : ""}</td>`;
+      const buy = r.purchase ? `<small class="${r.purchase.ok ? "ok" : "ko"}">${r.purchase.ok ? "✓" : "✗"} brief over x402</small>` : "";
+      return `<td>${buy}<small>Rebalance</small>${mark(r.scores?.rebalance)}<small>Keeper</small>${mark(r.scores?.keeper)}${tr ? `<small class="ok">✓ ${tr} real trade(s)</small>` : ""}</td>`;
     });
     const code = d.code ? `<small>scored by <a href="${REPO}/commit/${esc(d.code)}">${esc(d.code.slice(0, 7))}</a></small>` : "";
     return `<tr><td><b>${when(d.at)}</b>${code}</td><td>NAV ${d.nav.toFixed(4)}<small>pool ${signedPct(d.premiumBps)} · off target ${(d.teBps / 100).toFixed(2)}</small></td>${cells.join("")}</tr>`;

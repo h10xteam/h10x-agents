@@ -137,7 +137,7 @@ function history() {
 
 const word = (n) => BigInt(n).toString(16).padStart(64, "0");
 
-async function runRound({ rebalancer, inventoryOk = true, stale = 0 }) {
+async function runRound({ rebalancer, inventoryOk = true, stale = 0, x402 = null }) {
   const sdk = fakeSdk();
   const { env, home } = setup();
   const replies = {
@@ -145,9 +145,24 @@ async function runRound({ rebalancer, inventoryOk = true, stale = 0 }) {
     "claude-sonnet-5-5": { rebalance: { action: "hold", why: "Claude rebalances" }, keeper: { action: "issue_and_sell", shares: 10, maxSlippageBps: 50, why: "premium covers fees and gas" } },
   };
   const snap = await snapWith();
+  const prompts = [];
+  const facilitatorCalls = [];
+  const settledBy = new Map();
   const fetchImpl = async (url, init) => {
+    if (url.startsWith("https://facilitator.test/")) {
+      if (url.endsWith("/supported")) return new Response(JSON.stringify({ kinds: [{ x402Version: 2, scheme: "exact", network: "hedera:testnet", extra: { feePayer: "0.0.9185802" } }] }));
+      const body = JSON.parse(init.body);
+      const tx = JSON.parse(Buffer.from(body.paymentPayload.payload.transaction, "base64").toString());
+      const payer = tx.hbar.find(([, a]) => a.startsWith("-"))[0];
+      facilitatorCalls.push([url.split("/").pop(), payer, body.x402Version]);
+      if (url.endsWith("/verify")) return new Response(JSON.stringify(x402.valid === false ? { isValid: false, invalidReason: "invalid_exact_hedera_payload_signature_invalid" } : { isValid: true, payer }));
+      const txId = `0.0.9185802@179640${settledBy.size + 1}.000000001`;
+      settledBy.set(txId, payer);
+      return new Response(JSON.stringify({ success: true, transaction: txId, network: "hedera:testnet", payer }));
+    }
     if (url === "https://api.anthropic.com/v1/messages") {
       const body = JSON.parse(init.body);
+      prompts.push(body.messages?.[0]?.content ?? "");
       return new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(replies[body.model]) }], usage: { input_tokens: 900, output_tokens: 80 }, model: body.model }));
     }
     if (url.endsWith("/allowances/tokens?limit=100")) {
@@ -187,8 +202,17 @@ async function runRound({ rebalancer, inventoryOk = true, stale = 0 }) {
       { name: "Worker-Claude", provider: "anthropic", model: "claude-haiku-5-5", payout: "0.0.9001", agentId: "214" },
       { name: "Worker-Sonnet", provider: "anthropic", model: "claude-sonnet-5-5", payout: "0.0.9002", agentId: "220" },
     ],
-    desk: { ...DESK, trade: true, minScoreToTrade: 0.6, dailyTrades: { rebalance: 6, keeper: 8 }, minGasHbar: { rebalance: 5, keeper: 3 } },
+    desk: {
+      ...DESK, trade: true, minScoreToTrade: 0.6, dailyTrades: { rebalance: 6, keeper: 8 }, minGasHbar: { rebalance: 5, keeper: 3 },
+      ...(x402 ? { x402: { enabled: true, facilitator: "https://facilitator.test", payTo: "0.0.11696126", priceTinybars: 1_000_000, maxTinybars: 2_000_000, port: 0 } } : {}),
+    },
   };
+  // what a consensus node shows for each x402 settlement: the agent pays the desk exactly the price
+  sdk.setRecord((txId) => {
+    const payer = settledBy.get(String(txId));
+    if (!payer) throw new Error("RECORD_NOT_FOUND");
+    return { status: "SUCCESS", transfers: [[payer, -1_000_000], ["0.0.11696126", 1_000_000], ["0.0.9185802", -90_000], ["0.0.98", 90_000]] };
+  });
   const lines = [];
   const r = await deskRound({
     config,
@@ -212,7 +236,7 @@ async function runRound({ rebalancer, inventoryOk = true, stale = 0 }) {
     sleep: async () => {},
   });
   const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
-  return { r, posted, sentCalls, feedback, lines, waited };
+  return { r, posted, sentCalls, feedback, lines, waited, prompts, facilitatorCalls };
 }
 
 test("a desk round with real trades: the rebalancer trades the vault, the keeper issues and sells, both measured", async () => {
@@ -268,4 +292,33 @@ test("waitForMirror: polls the contract result until the mirror node has it", as
   assert.equal(urls.length, 3);
   assert.equal(urls[0], "https://mirror.test/api/v1/contracts/results/0.0.11718381-1796381071-860975253");
   assert.equal(await waitForMirror({ mirror: "https://mirror.test", txId: null, fetchImpl, sleep: async () => {} }), false);
+});
+
+test("with x402 on, each agent buys the desk brief from its own account before deciding, and trades on what it paid for", async () => {
+  const { posted, sentCalls, prompts, facilitatorCalls, lines } = await runRound({ rebalancer: CLAUDE_EVM.slice(2), x402: {} });
+  assert.deepEqual(posted.map((p) => p.type), ["desk", "purchase", "decision", "purchase", "decision", "trade", "desk-score", "trade", "desk-score"], lines.join("\n"));
+  const [claudeBuy, sonnetBuy] = posted.filter((p) => p.type === "purchase");
+  assert.equal(claudeBuy.agent, "Worker-Claude");
+  assert.equal(claudeBuy.via, "x402");
+  assert.equal(claudeBuy.tinybars, "1000000");
+  assert.equal(claudeBuy.payTo, "0.0.11696126");
+  assert.equal(claudeBuy.facilitator, "facilitator.test");
+  assert.match(claudeBuy.txId, /^0\.0\.9185802@/);
+  assert.ok(claudeBuy.confirmed?.by, JSON.stringify(claudeBuy));
+  assert.equal(sonnetBuy.agent, "Worker-Sonnet");
+  assert.deepEqual(facilitatorCalls, [["verify", "0.0.9001", 2], ["settle", "0.0.9001", 2], ["verify", "0.0.9002", 2], ["settle", "0.0.9002", 2]], "each agent pays from its own account");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /Worker-Claude, desk of/, "the prompt is the brief it bought");
+  assert.equal(sentCalls.length, 3, "real trades go ahead with a paid brief");
+});
+
+test("if the brief cannot be paid, the agent still decides, but only on paper", async () => {
+  const { posted, sentCalls } = await runRound({ rebalancer: CLAUDE_EVM.slice(2), x402: { valid: false } });
+  const buys = posted.filter((p) => p.type === "purchase");
+  assert.equal(buys.length, 2);
+  assert.match(buys[0].error, /not valid: invalid_exact_hedera_payload_signature_invalid/);
+  assert.deepEqual(sentCalls, []);
+  const scores = posted.filter((p) => p.type === "desk-score");
+  assert.equal(scores[0].rebalance.mode, "paper");
+  assert.equal(scores[0].rebalance.why, "no paid brief this hour");
 });

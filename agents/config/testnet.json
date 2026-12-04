@@ -54,22 +54,71 @@
     "quoterV2": "0.0.1390002",
     "rebalancer": "Worker-Claude",
     "keeper": "Worker-Sonnet",
-    "gasHbar": { "rebalance": 2.3, "keeper": 0.9 },
+    "gasHbar": {
+      "rebalance": 2.3,
+      "keeper": 0.9
+    },
     "trade": true,
     "minScoreToTrade": 0.6,
-    "dailyTrades": { "rebalance": 6, "keeper": 8 },
-    "minGasHbar": { "rebalance": 5, "keeper": 3 },
+    "dailyTrades": {
+      "rebalance": 6,
+      "keeper": 8
+    },
+    "minGasHbar": {
+      "rebalance": 5,
+      "keeper": 3
+    },
+    "x402": {
+      "enabled": true,
+      "facilitator": "https://x402.org/facilitator",
+      "network": "hedera:testnet",
+      "payTo": "0.0.11696126",
+      "priceTinybars": 1000000,
+      "maxTinybars": 2000000,
+      "port": 18950,
+      "requiredForTrades": true
+    },
     "tokens": {
-      "0.0.10754526": { "symbol": "tWHBAR", "decimals": 8 },
-      "0.0.10754527": { "symbol": "tSAUCE", "decimals": 6 },
-      "0.0.10754528": { "symbol": "tDOVU", "decimals": 8 },
-      "0.0.10754531": { "symbol": "tPACK", "decimals": 6 },
-      "0.0.10754533": { "symbol": "tGIB", "decimals": 8 },
-      "0.0.10754534": { "symbol": "tBONZO", "decimals": 8 },
-      "0.0.10759263": { "symbol": "tWBTC", "decimals": 8 },
-      "0.0.10759264": { "symbol": "tWETH", "decimals": 8 },
-      "0.0.10759267": { "symbol": "tDAVINCI", "decimals": 9 },
-      "0.0.10872951": { "symbol": "H10X", "decimals": 8 }
+      "0.0.10754526": {
+        "symbol": "tWHBAR",
+        "decimals": 8
+      },
+      "0.0.10754527": {
+        "symbol": "tSAUCE",
+        "decimals": 6
+      },
+      "0.0.10754528": {
+        "symbol": "tDOVU",
+        "decimals": 8
+      },
+      "0.0.10754531": {
+        "symbol": "tPACK",
+        "decimals": 6
+      },
+      "0.0.10754533": {
+        "symbol": "tGIB",
+        "decimals": 8
+      },
+      "0.0.10754534": {
+        "symbol": "tBONZO",
+        "decimals": 8
+      },
+      "0.0.10759263": {
+        "symbol": "tWBTC",
+        "decimals": 8
+      },
+      "0.0.10759264": {
+        "symbol": "tWETH",
+        "decimals": 8
+      },
+      "0.0.10759267": {
+        "symbol": "tDAVINCI",
+        "decimals": 9
+      },
+      "0.0.10872951": {
+        "symbol": "H10X",
+        "decimals": 8
+      }
     }
   },
   "retired": [

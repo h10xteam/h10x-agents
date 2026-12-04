@@ -3,6 +3,8 @@
 //   1. the board publishes the desk: the testnet vault against its target weights, its NAV, the H10X pool price
 //   2. each agent decides one rebalancing trade and one keeper operation, and its decisions go on the board
 //   3. the verifier reads the desk again and scores every decision
+//   x402: before deciding, each agent buys the desk brief from the desk over x402, paying from its own account; the
+//      payment is verified and settled by an x402 facilitator and checked against a consensus node's record.
 //   4. real trades, only where earned: the agent must be Trusted or Proven in that job, hold the job on-chain (the
 //      vault's rebalancer, or the keeper with its own inventory), and its decision must score at least 0.6. The trade
 //      is checked before signing, confirmed with a consensus node's record and measured afterwards (distance to target
@@ -30,6 +32,7 @@ import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.
 import { hederaClient, loadSdk } from "../lib/hedera.mjs";
 import { extractJson, runWorker } from "../lib/llm.mjs";
 import { codeVersion } from "../lib/proof.mjs";
+import { NETWORK as X402_NETWORK, facilitatorClient, feePayerFrom, payAndFetch, requirementsFor, startServer } from "../lib/x402.mjs";
 import { preview } from "../lib/redact.mjs";
 import { SECRET_NAMES, needSecret, readSecret } from "../lib/secrets.mjs";
 import { loadTeam } from "../lib/team.mjs";
@@ -143,6 +146,7 @@ export async function deskRound({
   code = codeVersion(repoRoot),
   waitMirrorImpl = waitForMirror,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  resourceFetch = globalThis.fetch,
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
   if (!config.desk) throw new Error("No desk in the config");
@@ -152,6 +156,7 @@ export async function deskRound({
   const call = callImpl ?? mirrorCaller(config.mirror, fetchImpl);
   const readSnap = () => readDeskImpl({ mirror: config.mirror, desk, fetchImpl, now, call });
   const client = await hederaClient({ operator: config.operator, keyText: needSecret(SECRET_NAMES.hedera, env), sdk });
+  let shop = null;
   try {
     const { agents, desks } = buildState(await readBoardImpl(config.mirror, config.board, { fetchImpl }), { boardAccount: config.operator });
     const levels = (name) => agents.find((a) => a.name === name)?.desk ?? { rebalance: deskAutonomy([], "rebalance"), keeper: deskAutonomy([], "keeper") };
@@ -164,6 +169,68 @@ export async function deskRound({
     printDesk(snap, out, { gasQ: gasQ("keeper") });
     await post(client, config.board, { type: "desk", id, ...deskSummary(snap), rebalancer: idOfEvm(snap.vault.rebalancer) ?? snap.vault.rebalancer, ...(code ? { code } : {}) }, out);
 
+    // x402: the desk sells this hour's brief to each agent; the agent pays from its own account.
+    const x = desk.x402?.enabled ? desk.x402 : null;
+    const briefs = new Map();
+    const sold = new Map();
+    let price = 0n;
+    if (x) {
+      try {
+        const facilitator = facilitatorClient({ url: x.facilitator, fetchImpl });
+        const feePayer = feePayerFrom(await facilitator.supported(), x.network ?? X402_NETWORK);
+        if (!feePayer) throw new Error(`${facilitator.url} sponsors no fee payer on ${x.network ?? X402_NETWORK}`);
+        price = BigInt(x.priceTinybars ?? 1_000_000);
+        const agentOf = (url) => url.searchParams.get("agent");
+        shop = await startServer({
+          port: x.port ?? 0,
+          facilitator,
+          confirm: (txId) => client.paymentRecord(txId),
+          routes: {
+            "/desk/brief": {
+              description: "H10X desk brief: the index vault, its pools and this hour's quotes, read on-chain",
+              requirements: (url) => (briefs.has(agentOf(url)) ? requirementsFor({ payTo: x.payTo, amount: price, feePayer, network: x.network ?? X402_NETWORK }) : null),
+              payer: (url) => team.find((w) => w.name === agentOf(url))?.payout ?? null,
+              serve: (url) => ({ desk: id, agent: agentOf(url), brief: briefs.get(agentOf(url)) }),
+            },
+          },
+          onPaid: ({ url, result }) => sold.set(agentOf(url), result),
+        });
+        out(`x402: the desk sells its brief for ${f(Number(price) / 1e8, 2)} HBAR, settled by ${facilitator.url} (fee payer ${feePayer})`);
+      } catch (e) {
+        out(`x402: off this round (${preview(e?.message ?? String(e), 160)})`);
+        shop = null;
+      }
+    }
+
+    // One agent buys its brief: its own checks, its own signature, then the board records the purchase.
+    const buyBrief = async (w) => {
+      if (!w.keyFile || !w.payout) return { ok: false, error: "no key or account for this agent" };
+      const r = await payAndFetch(`${shop.url}/desk/brief?agent=${encodeURIComponent(w.name)}`, {
+        sdk: client.sdk,
+        payer: w.payout,
+        keyDer: readKey(w.keyFile),
+        maxTinybars: BigInt(x.maxTinybars ?? price),
+        expectPayTo: x.payTo,
+        fetchImpl: resourceFetch,
+      });
+      const seller = sold.get(w.name);
+      let brief = null;
+      try {
+        brief = r.ok ? JSON.parse(r.body).brief : null;
+      } catch {
+        brief = null;
+      }
+      const error = r.refused ? `refused to pay: ${r.refused.join("; ")}` : (r.error ?? seller?.error ?? (r.ok && !brief ? "empty brief" : null));
+      const msg = {
+        type: "purchase", desk: id, agent: w.name, what: "desk brief", via: "x402", tinybars: price.toString(), payTo: x.payTo,
+        txId: r.paid?.txId ?? seller?.txId ?? null, facilitator: new URL(x.facilitator).host,
+        ...(seller?.confirmed ? { confirmed: seller.confirmed } : {}), ...(error ? { error: preview(error, 140) } : {}),
+      };
+      out(`  x402: ${brief && !error ? `✓ paid ${f(Number(price) / 1e8, 2)} HBAR for the brief · ${msg.txId}` : `✗ ${error}`}`);
+      await post(client, config.board, msg, out);
+      return { ok: !!brief && !error, brief };
+    };
+
     const decided = [];
     for (const w of team) {
       const key = w.provider === "anthropic" ? readSecret(SECRET_NAMES.anthropic, env) : null;
@@ -174,6 +241,18 @@ export async function deskRound({
       const lv = levels(w.name);
       const tag = (a) => `${a.name}${a.paper ? ", on paper" : `, ${deskLimitText(a.limit)}`}`;
       out(`\n${w.name} (${w.model}) deciding · rebalancer: ${tag(lv.rebalance)} · keeper: ${tag(lv.keeper)}`);
+      let prompt = deskPrompt(snap, { agent: w.name, rebalance: lv.rebalance, keeper: lv.keeper, gasQ: gasQ("keeper") });
+      let paidBrief = false;
+      if (shop) {
+        briefs.set(w.name, prompt);
+        try {
+          const bought = await buyBrief(w);
+          paidBrief = bought.ok;
+          if (bought.ok) prompt = bought.brief; // it decides on what it paid for
+        } catch (e) {
+          out(`  x402: ✗ ${preview(e?.message ?? String(e), 140)}`);
+        }
+      }
       const started = now();
       let dec = normaliseDecision(null);
       let model = w.model;
@@ -184,7 +263,7 @@ export async function deskRound({
           key,
           model: w.model,
           system: DESK_SYSTEM,
-          prompt: deskPrompt(snap, { agent: w.name, rebalance: lv.rebalance, keeper: lv.keeper, gasQ: gasQ("keeper") }),
+          prompt,
           tool: null,
           fetchImpl,
         });
@@ -204,7 +283,7 @@ export async function deskRound({
         { type: "decision", desk: id, agent: w.name, model, rebalance: compact(dec.rebalance), keeper: compact(dec.keeper), ms, tokens: usage ? usage.input + usage.output : null, ...(error ? { error } : {}) },
         out,
       );
-      decided.push({ w, lv, dec });
+      decided.push({ w, lv, dec, paidBrief });
     }
 
     out("\nVerifier: reading the desk again to score the decisions…");
@@ -222,13 +301,14 @@ export async function deskRound({
     let reputationContract = null;
 
     // A real trade, when every condition holds; otherwise the decision stays on paper and says why.
-    const realTrade = async ({ w, lv, job, dec, scored }) => {
+    const realTrade = async ({ w, lv, job, dec, scored, paidBrief }) => {
       const executor = job === "rebalance" ? desk.rebalancer : desk.keeper;
       const level = lv[job];
       const paper = (note) => ({ mode: "paper", score: scored.score, note: scored.note, paperWhy: note });
       if (desk.trade !== true) return paper("trading is off in the config");
       if (w.name !== executor) return paper(`${executor} holds this job`);
       if (level.paper) return paper("on Probation");
+      if (shop && x?.requiredForTrades !== false && !paidBrief) return paper("no paid brief this hour");
       const trades = dec.action === "trade" || dec.action === "issue_and_sell" || dec.action === "buy_and_redeem";
       if (!trades) return { mode: "real", score: scored.score, note: scored.note };
       if (scored.score < minScore) return { mode: "real", score: scored.score, note: `${scored.note}; not traded: below ${minScore}` };
@@ -311,7 +391,7 @@ export async function deskRound({
     };
 
     const results = [];
-    for (const { w, lv, dec } of decided) {
+    for (const { w, lv, dec, paidBrief } of decided) {
       const scored = {
         rebalance: scoreRebalance(dec.rebalance, fresh, lv.rebalance.limit),
         keeper: scoreKeeper(dec.keeper, fresh, lv.keeper.limit, gasQ("keeper")),
@@ -320,7 +400,7 @@ export async function deskRound({
       for (const job of ["rebalance", "keeper"]) {
         let r;
         try {
-          r = await realTrade({ w, lv, job, dec: dec[job], scored: scored[job] });
+          r = await realTrade({ w, lv, job, dec: dec[job], scored: scored[job], paidBrief });
         } catch (e) {
           r = { mode: "paper", score: scored[job].score, note: scored[job].note, paperWhy: `could not trade: ${preview(e?.message ?? String(e), 100)}` };
         }
@@ -368,6 +448,7 @@ export async function deskRound({
     out(`\nDesk ${id} done · https://hashscan.io/testnet/topic/${config.board}`);
     return { id, snap, results };
   } finally {
+    if (shop) await shop.close();
     client.close();
   }
 }

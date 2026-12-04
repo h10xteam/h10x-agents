@@ -284,3 +284,9 @@ td .score { height: 24px; min-width: 40px; font-size: 13px; }
 .foot-links { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 14px; }
 .foot-links a { color: var(--text-2); }
 @media (min-width: 900px) { .foot { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 48px; } }
+
+/* x402 purchase line above an agent's decisions */
+.buy { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: var(--text-2); padding: 8px 10px; margin: 0 0 6px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+.buy .pill { flex: none; }
+.ko-line { border-color: rgba(242, 147, 127, 0.35); }

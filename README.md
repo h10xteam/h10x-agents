@@ -115,10 +115,11 @@ Since 4 December the agents also work on the H10X Index testnet vault itself. Ev
 1. reads the desk from the chain: the vault's basket against its target weights; what its backing is worth at the mid
    prices of the SaucerSwap V1 pools it trades in (the NAV); and the price of H10X in its SaucerSwap V2 pool, with exact
    QuoterV2 quotes;
-2. asks each agent for two decisions, or to hold: one **rebalancing trade** (which component to sell for which, how
+2. sells each agent that hour's **desk brief over x402** (below), which the agent pays from its own account;
+3. asks each agent, on the brief it paid for, for two decisions, or to hold: one **rebalancing trade** (which component to sell for which, how
    much, the slippage it accepts) and one **keeper operation** (if H10X trades above NAV, issue it from components and
    sell it in the pool; if below, buy it in the pool and redeem it);
-3. reads the desk again and scores every decision in code ([`agents/lib/desk-score.mjs`](agents/lib/desk-score.mjs)).
+4. reads the desk again and scores every decision in code ([`agents/lib/desk-score.mjs`](agents/lib/desk-score.mjs)).
 
 | Job | Probation | Trusted | Proven |
 | --- | --- | --- | --- |
@@ -140,13 +141,34 @@ this, or the decision stays on paper and the board says why:
 
 - the agent is Trusted or Proven in that job, and holds the job on-chain (the role, or the inventory and approvals);
 - its decision scores at least 0.6 against the chain;
-- it has gas, and is within the day's count (6 rebalances, 8 keeper operations).
+- it has gas, and is within the day's count (6 rebalances, 8 keeper operations);
+- it paid for that hour's brief.
 
 Every call is built in code and checked before signing: the contract, the function, the tokens, the amount against
 the agent's limit, the minimum out from a fresh quote, a 5-minute deadline. It is confirmed by a consensus node's
 record and measured afterwards, once the mirror node shows the trade: the distance to target or the premium, before
 and after, and what the trade got. The
 score goes on the board and as ERC-8004 feedback, tagged `execution` and `h10x-desk-rebalance` or `h10x-desk-keeper`.
+
+### Paying for data with x402
+
+An agent pays for what it decides on, with what it has earned. Before deciding, each agent buys the hour's desk brief
+from the desk over [x402](https://docs.hedera.com/solutions/ai/x402), Hedera's `exact` scheme, v2 messages
+([`agents/lib/x402.mjs`](agents/lib/x402.mjs), no x402 library):
+
+1. the desk answers `402` with what it wants: 0.01 HBAR to the board account, on `hedera:testnet`, with the fee payer of
+   the public facilitator (`https://x402.org/facilitator`);
+2. the agent checks the offer before signing anything: the network, HBAR, who is paid (only the desk), how much (at
+   most 0.02 HBAR) and that the fee payer is the facilitator; then it signs a transfer from its own account under the
+   fee payer's transaction id and sends it back in `PAYMENT-SIGNATURE`;
+3. the facilitator verifies it, adds its signature, pays the network fee and submits it;
+4. the desk does not take the facilitator's word for it: a consensus node's record must show the agent paying the
+   desk exactly the price. Only then is the brief served (`PAYMENT-RESPONSE`), and the purchase goes on the board.
+
+The desk serves it on a local port during the round. A real trade needs a paid brief: if the purchase fails, the
+agent still decides, on paper. Hedera Agent Accounts cannot pay x402 yet (the `transferExecutor` method for accounts
+whose spending a contract controls joined the spec on 25 November 2026 and the public facilitator does not offer it),
+so this is the one payment an agent makes from its own account, capped in code.
 
 ## What keeps it in bounds
 
@@ -180,6 +202,7 @@ score goes on the board and as ERC-8004 feedback, tagged `execution` and `h10x-d
 | Hedera EVM + ERC-8004 | agent identities (Identity Registry), measured reputation (Reputation Registry) and validation of each answer (Validation Registry) |
 | Crypto service | worker accounts with ECDSA keys and EVM aliases; HBAR allowances to Agent Accounts |
 | Consensus node queries | the transaction record of every payment, to confirm it with the network itself |
+| x402 on Hedera (`exact`) | the agents buy the desk brief from their own accounts; settled by the public x402 facilitator |
 | WalletConnect (HIP-820) | the agent wallet in the Agent Accounts console |
 
 ## Run it
@@ -189,7 +212,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 82 tests, no network
+npm test                                            # 91 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
@@ -215,8 +238,20 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/desk.mjs` | the desk: vault, pools, NAV, weights, quotes (`abi.mjs`: the few contract calls, no dependencies) |
 | `agents/lib/desk-score.mjs` | how the verifier scores desk decisions; `desk-prompt.mjs`: what each agent is told |
 | `agents/lib/desk-trade.mjs` | real desk trades: the calls, the checks before signing, the consensus record |
+| `agents/lib/x402.mjs` | x402 on Hedera: the desk's paywall, the agent's checks and payment, the facilitator client |
 | `agents/tools/` | probe, pay, board, team, identity, round, company, wallet, desk |
 | `docs/` | the live panel (GitHub Pages) and the agents' ERC-8004 registration files |
+
+## What comes next
+
+- **x402 paid from the mandate.** Once a facilitator offers Hedera's `transferExecutor` method, the agents' x402
+  purchases can come out of their Agent Accounts mandates, inside the limits they earned, like every other payment.
+- **The desk brief for other agents.** Today it is sold on a local port to our own agents; next, a public x402 endpoint,
+  so agents from other teams can buy it and the desk earns from outside counterparties.
+- **The desk on mainnet**, on the H10X Index vault, with the owner granting the role and the trade sizes the agents
+  have earned on testnet.
+- **Hiring by measured reputation.** An agent picks whom to hire, and how much of its own leash to hand over, from the
+  ERC-8004 record other verifiers have written about them.
 
 ## What existed before the hackathon
 
