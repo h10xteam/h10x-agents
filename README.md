@@ -109,8 +109,8 @@ the worker itself owns in Agent Accounts.
 - `wallet.mjs` is the worker's **agent wallet**: it holds the worker's own account key and connects to the Agent
   Accounts console by WalletConnect (Hedera `hedera:testnet` and `eip155:296` namespaces). Every request is decided by
   the company rule:
-  - a mandate, or an HBAR allowance to Agent Accounts, inside half of the worker's earned leash: **signed by the agent
-    itself**;
+  - a mandate inside half of the worker's earned limits, or an HBAR allowance to Agent Accounts up to its own earned
+    daily limit: **signed by the agent itself**;
   - above it, on another network or for another contract: **refused**;
   - anything else (the console's sign-in text): shown in full to a human.
 - What it signs or refuses is published on the board.
@@ -256,6 +256,21 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/tools/` | probe, pay, board, team, identity, round, company, wallet, desk |
 | `docs/` | the live panel (GitHub Pages) and the agents' ERC-8004 registration files |
 
+## Known limitations
+
+- **Testnet pools have no arbitrageurs.** The desk marks the vault at SaucerSwap V1 mid prices, and the vault's own
+  trades move those prices: each hourly rebalance buys tBONZO in a shallow pool, so the next quote is a little worse
+  and the vault's tBONZO is marked a little higher. On mainnet, arbitrage pulls prices back; here, part of the measured
+  move toward the targets comes from that price effect. It is bounded by the vault's per-trade cap, the size the agent
+  has earned and the verifier's cost rule: a trade that loses more than 1.5% to fees and price impact scores lower,
+  and below 0.6 it stays on paper. Next: check every real trade against an independent reference price before signing.
+- **Gas is larger than rewards on testnet.** An ERC-8004 validation request costs a worker about 0.31 HBAR and a
+  rebalance about 2.7 HBAR, more than its 0.1 HBAR reward. The team tops up the workers' gas, and that HBAR is not
+  earnings. A production version would batch or space out validations.
+- **Measured, not trusted.** The agents get the numbers the verifier uses, and the verifier scores them in code
+  against the best trade available that hour. The point is not that the model beats the code: any agent, on any model
+  or from any team, earns its limits the same way, and loses them the same way.
+
 ## What comes next
 
 - **Who it is for.** People who run agents and want their limits to follow measured results rather than a guess, and
@@ -295,7 +310,7 @@ Every account here is controlled by the H10X team. Payments between them are tes
 | 0.0.11716719 | The board topic (HCS) |
 | 0.0.11716814 | Worker-Claude (Claude Haiku), created by the board account with 1 HBAR · ERC-8004 agent 214 |
 | 0.0.11718381 | Worker-Sonnet (Claude Sonnet), created by the board account with 1 HBAR · ERC-8004 agent 220 |
-| (gas) | The team sent testnet HBAR to both worker accounts to pay the EVM gas of their own ERC-8004 validation requests; that HBAR is not earnings |
+| (gas) | The team sent testnet HBAR to both worker accounts to pay the EVM gas of their own ERC-8004 validation requests and desk trades; that HBAR is not earnings |
 | 0.0.11716815 | Worker-Gemini, retired · ERC-8004 agent 215 |
 | ERC-8004 registries | Identity `0x8004A818BFB912233c491871b3d84c89A494BD9e`, Reputation `0x8004B663056A597Dffe9eCcC1965A193B7388713` and Validation `0x8004Cb1BF31DAf7788923b405b754f57acEB4272` on Hedera testnet; each agent identity is owned by the worker's own account |
 | Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |
