@@ -144,7 +144,8 @@ this, or the decision stays on paper and the board says why:
 
 Every call is built in code and checked before signing: the contract, the function, the tokens, the amount against
 the agent's limit, the minimum out from a fresh quote, a 5-minute deadline. It is confirmed by a consensus node's
-record and measured afterwards: the distance to target or the premium, before and after, and what the trade got. The
+record and measured afterwards, once the mirror node shows the trade: the distance to target or the premium, before
+and after, and what the trade got. The
 score goes on the board and as ERC-8004 feedback, tagged `execution` and `h10x-desk-rebalance` or `h10x-desk-keeper`.
 
 ## What keeps it in bounds
@@ -188,7 +189,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 80 tests, no network
+npm test                                            # 82 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)

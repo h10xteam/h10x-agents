@@ -105,6 +105,26 @@ const dayOf = (ts) => new Date(Number(String(ts ?? "0").split(".")[0]) * 1000).t
 // Value of token amounts (raw, in basket order) at the desk's mid prices, in the quote token
 const basketValue = (snap, amounts) => snap.components.reduce((s, c, i) => s + (Number(amounts[i] ?? 0n) * c.priceRaw) / 10 ** snap.quote.decimals, 0);
 
+// Waits until the mirror node has the record of this contract call (then a little more), so that what is read next
+// already includes it. Gives up quietly after about 20 seconds.
+export async function waitForMirror({ mirror, txId, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 12, delayMs = 1_500 }) {
+  const m = /^(0\.0\.\d+)@(\d+)\.(\d+)$/.exec(txId ?? "");
+  if (!m) return false;
+  const url = `${mirror}/api/v1/contracts/results/${m[1]}-${m[2]}-${m[3]}`;
+  for (let i = 0; i < tries; i++) {
+    try {
+      if ((await fetchImpl(url)).ok) {
+        await sleep(delayMs);
+        return true;
+      }
+    } catch {
+      // not there yet
+    }
+    await sleep(delayMs);
+  }
+  return false;
+}
+
 export async function deskRound({
   config = loadConfig(),
   out = console.log,
@@ -121,6 +141,8 @@ export async function deskRound({
   feedbackImpl = giveFeedback,
   readKey = (file) => fs.readFileSync(file, "utf8").trim(),
   code = codeVersion(repoRoot),
+  waitMirrorImpl = waitForMirror,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
   if (!config.desk) throw new Error("No desk in the config");
@@ -244,11 +266,18 @@ export async function deskRound({
       }
       const ok = sent.length === steps.length && sent.every((s) => s.ok);
       const gasHbar = sent.reduce((s, x) => s + Number(x.feeTinybars ?? 0), 0) / 1e8;
+      // Measure only once the mirror node has the trade: read too soon, it still shows the state before it.
+      await waitMirrorImpl({ mirror: config.mirror, txId: sent.at(-1)?.txId, fetchImpl, sleep });
       let after = null;
-      try {
-        after = await readSnap();
-      } catch {
-        // measured as far as the records allow
+      for (let i = 0; i < 4; i++) {
+        try {
+          after = await readSnap();
+        } catch {
+          after = null; // measured as far as the records allow
+        }
+        const unchanged = after && (job === "rebalance" ? after.teBps === fresh.teBps : after.premiumBps === fresh.premiumBps);
+        if (!ok || !unchanged) break;
+        await sleep(2_000);
       }
       if (!ok) return { mode: "real", score: 0, note: `the ${sent.at(-1)?.what ?? "trade"} failed: ${sent.at(-1)?.status ?? "not sent"}`, sent, gasHbar, after };
       if (job === "rebalance") {

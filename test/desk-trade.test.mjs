@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { v2Path } from "../agents/lib/abi.mjs";
 import { readDesk } from "../agents/lib/desk.mjs";
 import { GAS, TSEL, checkCall, encodeExactInput, encodeIssue, encodeRebalanceV1, encodeRedeem, planKeeper, planRebalance, sendCall, setupKeeper } from "../agents/lib/desk-trade.mjs";
-import { deskRound, keeperReady } from "../agents/tools/desk.mjs";
+import { deskRound, keeperReady, waitForMirror } from "../agents/tools/desk.mjs";
 import { BALANCES, DESK, chainCall } from "./fixtures/desk-chain.mjs";
 import { HEXKEY, fakeSdk } from "./fixtures/fake-sdk.mjs";
 
@@ -137,7 +137,7 @@ function history() {
 
 const word = (n) => BigInt(n).toString(16).padStart(64, "0");
 
-async function runRound({ rebalancer, inventoryOk = true }) {
+async function runRound({ rebalancer, inventoryOk = true, stale = 0 }) {
   const sdk = fakeSdk();
   const { env, home } = setup();
   const replies = {
@@ -167,7 +167,8 @@ async function runRound({ rebalancer, inventoryOk = true }) {
   const moved = BALANCES.map((b, i) => (i === 0 ? b - 27_000_000_000n : i === 4 ? b + 560_000_000_000n : b));
   const readDeskImpl = ({ now }) => {
     reads++;
-    return readDesk({ mirror: "https://mirror.test", desk: DESK, call: chainCall({ rebalancer, balances: reads > 2 ? moved : BALANCES }), now });
+    // `stale` reads after the first trade still show the vault before it, as a lagging mirror node would
+    return readDesk({ mirror: "https://mirror.test", desk: DESK, call: chainCall({ rebalancer, balances: reads > 2 + stale ? moved : BALANCES }), now });
   };
   const sentCalls = [];
   const sendCallImpl = async ({ accountId, step }) => {
@@ -176,6 +177,7 @@ async function runRound({ rebalancer, inventoryOk = true }) {
     return { txId: `${accountId}@1796282${sentCalls.length}.0`, status: "SUCCESS", ok: true, returned, error: null, feeTinybars: "35000000" };
   };
   const feedback = [];
+  const waited = [];
   const config = {
     network: "testnet",
     mirror: "https://mirror.test",
@@ -206,9 +208,11 @@ async function runRound({ rebalancer, inventoryOk = true }) {
     },
     readKey: (file) => `der-secret-${file}`,
     code: "c".repeat(40),
+    waitMirrorImpl: async ({ txId }) => waited.push(txId),
+    sleep: async () => {},
   });
   const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
-  return { r, posted, sentCalls, feedback, lines };
+  return { r, posted, sentCalls, feedback, lines, waited };
 }
 
 test("a desk round with real trades: the rebalancer trades the vault, the keeper issues and sells, both measured", async () => {
@@ -245,4 +249,23 @@ test("without the role or the inventory, decisions stay on paper and say why", a
   assert.equal(scores[0].rebalance.why, "not the vault's rebalancer");
   assert.equal(scores[1].keeper.mode, "paper");
   assert.match(scores[1].keeper.why, /not enough/);
+});
+
+test("a trade is measured only once the mirror node shows it, so a late mirror cannot halve a good score", async () => {
+  const { posted, waited, lines } = await runRound({ rebalancer: CLAUDE_EVM.slice(2), stale: 1 });
+  assert.deepEqual(waited, ["0.0.9001@17962821.0", "0.0.9002@17962823.0"], "waits for the last call of each trade");
+  const [tradeR, claude] = posted.slice(3);
+  assert.ok(tradeR.after.teBps < tradeR.before.teBps, lines.join("\n"));
+  assert.ok(claude.rebalance.score >= 0.95, JSON.stringify(claude));
+});
+
+test("waitForMirror: polls the contract result until the mirror node has it", async () => {
+  const urls = [];
+  let n = 0;
+  const fetchImpl = async (url) => (urls.push(url), new Response("{}", { status: ++n < 3 ? 404 : 200 }));
+  const ok = await waitForMirror({ mirror: "https://mirror.test", txId: "0.0.11718381@1796381071.860975253", fetchImpl, sleep: async () => {} });
+  assert.equal(ok, true);
+  assert.equal(urls.length, 3);
+  assert.equal(urls[0], "https://mirror.test/api/v1/contracts/results/0.0.11718381-1796381071-860975253");
+  assert.equal(await waitForMirror({ mirror: "https://mirror.test", txId: null, fetchImpl, sleep: async () => {} }), false);
 });
