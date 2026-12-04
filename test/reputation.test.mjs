@@ -9,6 +9,9 @@ test("the leash: probation, trusted, proven, and a failure cuts it back", () => 
   assert.deepEqual([autonomy([]).name, autonomy([]).reputation], ["Probation", null]);
   assert.equal(autonomy([1, 1]).name, "Probation");
   assert.match(autonomy([1, 1]).next, /1 more round/);
+  assert.equal(autonomy([0.75, 0.75]).next, "3 more rounds scoring 1.0", "the next level counts what the average needs");
+  assert.equal(autonomy([1, 1, 1, 1, 1, 1, 1, 1, 0]).next, "5 more rounds scoring 1.0");
+  assert.equal(autonomy([1, 1, 1]).next, "5 more rounds scoring 1.0");
   assert.equal(autonomy([1, 1, 1]).name, "Trusted");
   assert.equal(autonomy([1, 1, 1]).maxPerTx, 50_000_000);
   assert.equal(autonomy([1, 1, 1, 1, 1, 1, 1, 1]).name, "Proven");

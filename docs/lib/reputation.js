@@ -17,28 +17,33 @@ const FAIL = 0.5;
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const round3 = (x) => (x === null ? null : Math.round(x * 1000) / 1000);
 
+function levelOf(scores) {
+  const n = scores.length;
+  const last = (k) => scores.slice(-k);
+  if (n && last(3).some((s) => s < FAIL)) return 0;
+  if (n >= 8 && avg(last(10)) >= 0.95 && last(10).every((s) => s >= FAIL)) return 2;
+  if (n >= 3 && avg(last(5)) >= 0.9) return 1;
+  return 0;
+}
+
+// The fewest rounds at full score that would take these scores up one level.
+function roundsToNext(scores, level) {
+  for (let k = 1; k <= 12; k++) if (levelOf([...scores, ...Array(k).fill(1)]) > level) return k;
+  return null;
+}
+
 export function autonomy(scores) {
   const n = scores.length;
   const last = (k) => scores.slice(-k);
   const reputation = round3(avg(last(10)));
-  let level = 0;
+  const level = levelOf(scores);
   let why;
-  let next;
-  if (n && last(3).some((s) => s < FAIL)) {
-    why = "a failed round in the last 3 cut it back";
-    next = "3 clean rounds in a row";
-  } else if (n >= 8 && avg(last(10)) >= 0.95 && last(10).every((s) => s >= FAIL)) {
-    level = 2;
-    why = `${n} rounds, last 10 average ${round3(avg(last(10)))}`;
-    next = "top level";
-  } else if (n >= 3 && avg(last(5)) >= 0.9) {
-    level = 1;
-    why = `${n} rounds, last 5 average ${round3(avg(last(5)))}`;
-    next = `${Math.max(0, 8 - n)} more round(s) with a 0.95 average and no failure`;
-  } else {
-    why = n ? `${n} round(s) so far` : "no rounds yet";
-    next = n >= 3 ? "a 0.9 average over the last 5 rounds" : `${3 - n} more round(s) with a 0.9 average`;
-  }
+  if (n && last(3).some((s) => s < FAIL)) why = "a failed round in the last 3 cut it back";
+  else if (level === 2) why = `${n} rounds, last 10 average ${round3(avg(last(10)))}`;
+  else if (level === 1) why = `${n} rounds, last 5 average ${round3(avg(last(5)))}`;
+  else why = n ? `${n} round(s) so far, last 5 average ${round3(avg(last(5)))}` : "no rounds yet";
+  const k = level === 2 ? null : roundsToNext(scores, level);
+  const next = level === 2 ? "top level" : `${k} more round${k === 1 ? "" : "s"} scoring 1.0`;
   return { ...LEVELS[level], reputation, rounds: n, why, next };
 }
 
