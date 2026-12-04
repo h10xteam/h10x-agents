@@ -172,3 +172,34 @@ test("pay says whether a failure came before or after signing, so a caller knows
   assert.equal(signed().length, 1);
 });
 
+test("pay reconciles a lost reply: if the intent nonce was used, the payment landed and is never paid twice", async (t) => {
+  const { open, signed } = await setup(t);
+  const base = { mandate: "Burnbytes-W", to: DEST.accountId, tinybars: 10_000_000n, auto: { maxTinybars: 20_000_000n }, out: () => {} };
+  const lossy = (advance) => async () => {
+    const aa = await open();
+    let reads = 0;
+    return {
+      ...aa,
+      execute: async () => {
+        throw new Error("socket hang up");
+      },
+      contexts: async (d) => {
+        const c = await aa.contexts(d);
+        reads++;
+        return advance && reads > 1 ? c.map((x) => ({ ...x, state: { ...x.state, intentNonce: String(BigInt(x.state.intentNonce) + 1n) } })) : c;
+      },
+    };
+  };
+  const waits = [];
+  const landed = await pay({ ...base, open: lossy(true), sleep: async (ms) => void waits.push(ms) });
+  assert.equal(landed.ok, true);
+  assert.equal(landed.reconciled, true);
+  assert.equal(landed.result.txId, null);
+  assert.equal(landed.plan.destination, DEST.accountId);
+  assert.deepEqual(waits, [], "the first check already saw the nonce used");
+  const lost = await pay({ ...base, open: lossy(false), sleep: async (ms) => void waits.push(ms), reconcileDelayMs: 5 }).catch((e) => e);
+  assert.equal(lost.signed, true, "still unknown: reported as signed, so nobody retries it");
+  assert.deepEqual(waits, [5], "looked once more after a pause");
+  assert.equal(signed().length, 2);
+});
+

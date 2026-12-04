@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // One round of H10X Agents:
 //   1. the board publishes a task (HCS)
-//   2. each worker (Claude, Gemini) does it with a mirror-node tool and its answer is published
+//   2. each worker (Claude Haiku, Claude Sonnet) does it with a mirror-node tool and its answer is published
 //   3. the verifier measures every answer against the mirror node and publishes the score
-//   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment)
+//   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment), and each
+//      payment is then checked against a consensus node's record of it, not taken on the relayer's word
 //
 //   hagente correr agents/tools/round.mjs            asks before each payment
 //   hagente correr agents/tools/round.mjs --auto     pays by itself, within the autopay limits of the config
 //   hagente correr agents/tools/round.mjs --no-pay   task, work and scores only
 
+import path from "node:path";
 import readline from "node:readline/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
 import { encodeMessage } from "../lib/board.mjs";
@@ -18,6 +20,7 @@ import { REPUTATION_REGISTRY, contractIdOf, giveFeedback } from "../lib/erc8004.
 import { loadConfig } from "../lib/config.mjs";
 import { hederaClient } from "../lib/hedera.mjs";
 import { extractJson, mirrorTool, runWorker } from "../lib/llm.mjs";
+import { checkPayment, codeVersion } from "../lib/proof.mjs";
 import { preview } from "../lib/redact.mjs";
 import { SECRET_NAMES, needSecret, readSecret } from "../lib/secrets.mjs";
 import { loadTeam } from "../lib/team.mjs";
@@ -53,6 +56,7 @@ export async function round({
   openOptions,
   openImpl = openAgentAccounts,
   retryDelayMs = 10_000,
+  code = codeVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")),
   runWorkerImpl = runWorker,
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
@@ -85,6 +89,24 @@ export async function round({
     }
   };
 
+  // Don't take the relayer's word for it: ask a consensus node for the payment's record and check it.
+  const confirmPaid = async (p) => {
+    if (!p?.ok || !p.plan || !p.result?.txId) return null;
+    try {
+      const rec = await client.paymentRecord(p.result.txId);
+      const c = checkPayment(rec, p.plan);
+      if (c.ok) {
+        out(`  ✓ confirmed by consensus node ${rec.node ?? "(any)"}: ${formatHbar(BigInt(p.plan.tinybars))} from ${p.plan.source} to ${p.plan.destination}`);
+        return { by: rec.node ?? "consensus node", at: rec.consensusTimestamp };
+      }
+      out(`  ✗ the network does not confirm it: ${c.problems.join("; ")}`);
+      return { by: rec.node ?? "consensus node", problems: c.problems.slice(0, 3) };
+    } catch (e) {
+      out(`  … could not ask a consensus node for the record: ${preview(e?.message ?? String(e), 160)}`);
+      return null;
+    }
+  };
+
   const results = [];
   try {
     const t = Math.floor(now() / 1000);
@@ -95,6 +117,7 @@ export async function round({
       timestamp: consensusTimestamp(now() - 30_000),
       reward: reward.toString(),
       workers: team.map((w) => w.name),
+      ...(code ? { code } : {}),
     };
     out(`Task ${task.id}: balances of ${task.account} at ${task.timestamp} · reward ${formatHbar(reward)}`);
     await post(client, config.board, { type: "task", ...task }, out);
@@ -226,10 +249,15 @@ export async function round({
           }
           if (p.ok) {
             r.paid = p.result?.txId ?? true;
+            const confirmed = await confirmPaid(p);
             await post(
               client,
               config.board,
-              { type: "payment", task: task.id, agent: r.worker.name, to: r.worker.payout, tinybars: reward.toString(), via: config.verifier.mandate, txId: p.result?.txId ?? null },
+              {
+                type: "payment", task: task.id, agent: r.worker.name, to: r.worker.payout, tinybars: reward.toString(), via: config.verifier.mandate, txId: p.result?.txId ?? null,
+                ...(confirmed ? { confirmed } : {}),
+                ...(p.reconciled ? { landed: "intent nonce used" } : {}),
+              },
               out,
             );
           }
@@ -252,10 +280,15 @@ export async function round({
         try {
           const p = await payGuarded({ mandate: so.via, to: peer.worker.payout, tinybars: fee, confirm, out, auto: auto ? { maxTinybars: fee } : null });
           if (p.ok) {
+            const confirmed = await confirmPaid(p);
             await post(
               client,
               config.board,
-              { type: "company", manager: so.manager, action: "second-opinion", agent: so.via, to: so.to, task: task.id, tinybars: fee.toString(), txId: p.result?.txId ?? null },
+              {
+                type: "company", manager: so.manager, action: "second-opinion", agent: so.via, to: so.to, task: task.id, tinybars: fee.toString(), txId: p.result?.txId ?? null,
+                ...(confirmed ? { confirmed } : {}),
+                ...(p.reconciled ? { landed: "intent nonce used" } : {}),
+              },
               out,
             );
           }

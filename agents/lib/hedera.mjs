@@ -1,4 +1,5 @@
-// Hedera testnet through the official JS SDK, only for what Agent Accounts does not cover: the board topic (HCS).
+// Hedera testnet through the official JS SDK, only for what Agent Accounts does not cover: the board topic (HCS),
+// worker accounts, and asking a consensus node for the record of a payment.
 // The SDK is loaded lazily so the rest of the code and the tests run without it.
 
 export const SDK_PACKAGES = ["@hiero-ledger/sdk", "@hashgraph/sdk"];
@@ -67,6 +68,40 @@ export async function hederaClient({ operator, keyText, sdk }) {
         evmAddress: "0x" + newKey.publicKey.toEvmAddress(),
         keyDer: newKey.toStringDer(),
         txId: resp.transactionId.toString(),
+      };
+    },
+    // The record of a transaction as a consensus node reports it (not the mirror node, not whoever sent it), with its
+    // child records: a payment made by the Agent Accounts contract moves the HBAR in a child transfer.
+    // Consensus nodes keep records for a few minutes, so this is asked right after the payment.
+    async paymentRecord(txId) {
+      const nodes = [...new Map(Object.values(client.network ?? {}).map((a) => [a.toString(), a])).values()];
+      const node = nodes.length ? nodes[Math.floor(Math.random() * nodes.length)] : null;
+      const ask = async (pin) => {
+        const q = new sdk.TransactionRecordQuery().setTransactionId(sdk.TransactionId.fromString(txId)).setIncludeChildren(true);
+        if (pin) q.setNodeAccountIds([pin]);
+        return q.execute(client);
+      };
+      let rec;
+      let by = node;
+      try {
+        rec = await ask(node);
+      } catch (e) {
+        if (!node) throw e;
+        by = null; // that node did not answer: let the SDK pick another one
+        rec = await ask(null);
+      }
+      const all = [rec, ...(rec.children ?? [])];
+      return {
+        node: by ? by.toString() : null,
+        status: rec.receipt?.status?.toString() ?? null,
+        consensusTimestamp: rec.consensusTimestamp?.toString() ?? null,
+        transfers: all.flatMap((r) =>
+          (r.transfers ?? []).map((t) => ({
+            account: t.accountId.toString(),
+            tinybars: BigInt(t.amount.toTinybars().toString()),
+            approved: !!t.isApproved,
+          })),
+        ),
       };
     },
     close: () => client.close(),

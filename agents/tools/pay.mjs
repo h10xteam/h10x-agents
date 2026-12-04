@@ -54,6 +54,8 @@ export async function pay({
   openOptions = {},
   now = () => Math.floor(Date.now() / 1000),
   auto = null, // { maxTinybars }: pay without asking, only up to that amount (on top of every mandate check)
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  reconcileDelayMs = 8_000,
 }) {
   if (tinybars <= 0n) throw new Error("The amount must be above zero");
   if (auto && tinybars > BigInt(auto.maxTinybars)) throw new Error(`Over the autopay limit of ${formatHbar(auto.maxTinybars)} per payment`);
@@ -61,6 +63,7 @@ export async function pay({
   // `signed` travels on any error: false means nothing was signed, so a caller may safely try again
   let signed = false;
   let aa;
+  let plan = null; // what is about to be signed: kept to reconcile if the reply is lost
   try {
     aa = await open(openOptions);
     const keys = await aa.agentKeys();
@@ -128,6 +131,7 @@ export async function pay({
     }
 
     const intent = Object.fromEntries(INTENT_FIELDS.map((f) => [f, msg[f]]));
+    plan = { mandate: m.nickname, mandateId: m.agentMandateId, did, source: m.sourceAccountId, destination: dest.accountId, tinybars: tinybars.toString(), intentNonce };
     signed = true;
     const signature = await aa.sign(did, typed);
     const result = await aa.execute(intent, signature);
@@ -136,8 +140,24 @@ export async function pay({
     const after = (await aa.contexts([did])).find((c) => c.agentMandateId === m.agentMandateId);
     const s = (after?.state?.assetSpend ?? []).find((a) => lower(a.asset) === HBAR);
     if (s) out(`  today        ${formatHbar(s.dailySpent)} spent, ${formatHbar(s.spendable)} still spendable · intent nonce ${after.state.intentNonce}`);
-    return { ok: true, result };
+    return { ok: true, result, plan };
   } catch (e) {
+    // Signed, but the reply was lost: before anyone thinks of trying again, ask Agent Accounts whether this intent's
+    // nonce has been used. If it has, the payment landed: report it as paid, never pay it twice.
+    if (signed && plan && aa) {
+      for (const wait of [0, reconcileDelayMs]) {
+        if (wait) await sleep(wait);
+        try {
+          const now = (await aa.contexts([plan.did])).find((c) => c.agentMandateId === plan.mandateId);
+          if (now && BigInt(now.state?.intentNonce ?? 0) >= BigInt(plan.intentNonce)) {
+            out(`  ✓ the reply was lost (${preview(e?.message ?? String(e), 80)}), but intent nonce ${plan.intentNonce} is used: the payment landed`);
+            return { ok: true, result: { txId: null }, plan, reconciled: true };
+          }
+        } catch {
+          // keep the original error
+        }
+      }
+    }
     const err = e instanceof Error ? e : new Error(String(e?.message ?? e));
     try {
       err.signed = signed;

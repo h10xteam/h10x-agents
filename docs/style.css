@@ -75,5 +75,6 @@ tr:last-child td { border-bottom: 0; }
   .steps, .levels { grid-template-columns: 1fr; }
 }
 .ko-text { color: var(--bad); }
+.ok-text { color: var(--accent); }
 .badge.retired { color: var(--muted); }
 .retired-note { font-size: 13px; margin-top: 6px; }

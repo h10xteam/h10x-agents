@@ -53,7 +53,9 @@ sequenceDiagram
 2. Two workers do it — Worker-Claude on Claude Haiku and Worker-Sonnet on Claude Sonnet — each with a single tool
    that reads the mirror node. Same task, same tool: the board shows what each model costs in time and tokens.
 3. The verifier reads the truth from the mirror node and scores each answer: one point per balance it got exactly right.
-4. Workers that pass (score ≥ 0.9) are paid 0.1 HBAR from the verifier's Agent Accounts mandate, automatically.
+4. Workers that pass (score ≥ 0.9) are paid 0.1 HBAR from the verifier's Agent Accounts mandate, automatically. The
+   verifier does not take the relayer's word for it: it asks a consensus node for the payment's record and checks who
+   paid, who received and how much. The board says "confirmed by the network" only when the record matches.
 5. The score goes on-chain as ERC-8004 feedback.
 6. If Worker-Claude was paid and Worker-Sonnet reached the same answer, Worker-Claude pays Worker-Sonnet 20% of its
    reward for the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
@@ -96,6 +98,12 @@ and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half o
 
 - **Two layers of limits.** Agent Accounts enforces what the owner signed (per payment, per day, allowlist). On top,
   the verifier has its own autopay limits (per payment, per round, per day).
+- **Check after paying.** Every payment is confirmed against a consensus node's record of it (status, source,
+  destination, amount), not against the relayer's reply or the mirror node.
+- **Never paid twice.** All payments of a round share one Agent Accounts session. A payment is retried only when it
+  failed before anything was signed; if a signed payment's reply is lost, the verifier asks Agent Accounts whether its
+  intent nonce was used, and records it as paid if so.
+- **The code that scored it.** Every task names the commit of the verifier code, so anyone can run the same check.
 - **Check before signing.** Before any agent signs a payment intent built by Agent Accounts, every field is checked
   against the request: chain 296, the Agent Accounts contract, mandate, source, destination, amount, nonce and expiry.
 - **Keys stay where they are.** Agents sign through the Agent Accounts plugin's own local signer; this code never reads
@@ -112,6 +120,7 @@ and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half o
 | Mirror node REST | the truth the work is measured against; the live panel; ERC-8004 reads (`contracts/call`) |
 | Hedera EVM + ERC-8004 | agent identities (Identity Registry) and measured reputation (Reputation Registry) |
 | Crypto service | worker accounts with ECDSA keys and EVM aliases; HBAR allowances to Agent Accounts |
+| Consensus node queries | the transaction record of every payment, to confirm it with the network itself |
 | WalletConnect (HIP-820) | the agent wallet in the Agent Accounts console |
 
 ## Run it
@@ -121,7 +130,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 48 tests, no network
+npm test                                            # 53 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
@@ -137,6 +146,7 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/mcp.mjs` | minimal MCP client (HTTP and stdio), no dependencies |
 | `agents/lib/llm.mjs` | the workers' brains (Anthropic and Gemini APIs) and their mirror-node tool |
 | `agents/lib/verify.mjs` | the task and its measurement |
+| `agents/lib/proof.mjs` | checks a payment against a consensus node's record; the commit that scored a round |
 | `agents/lib/erc8004.mjs` | identities and feedback |
 | `agents/lib/agent-wallet.mjs` | the company rule |
 | `agents/tools/` | probe, pay, board, team, identity, round, company, wallet |

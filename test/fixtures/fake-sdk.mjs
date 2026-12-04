@@ -75,7 +75,33 @@ export function fakeSdk() {
   }
   let failContract = false;
   let generated = 0;
+  // Records a consensus node would return: set with setRecord(fn(txId, pinnedNode) → record | throws)
+  let recordFor = () => {
+    throw new Error("RECORD_NOT_FOUND");
+  };
+  const asked = [];
+  const acct = (id) => ({ toString: () => id });
+  const hbarOf = (t) => ({ toTinybars: () => ({ toString: () => String(t) }) });
+  class TransactionRecordQuery {
+    setTransactionId(id) { this.txId = id; return this; }
+    setIncludeChildren(v) { this.children = v; return this; }
+    setNodeAccountIds(list) { this.node = list[0].toString(); return this; }
+    async execute() {
+      asked.push({ txId: this.txId, node: this.node ?? null, children: !!this.children });
+      const r = recordFor(this.txId, this.node ?? null);
+      const wrap = (x) => ({
+        receipt: { status: { toString: () => x.status } },
+        consensusTimestamp: { toString: () => x.at ?? "1.0" },
+        transfers: (x.transfers ?? []).map(([a, t, ap]) => ({ accountId: acct(a), amount: hbarOf(t), isApproved: !!ap })),
+      });
+      return { ...wrap(r), children: (r.children ?? []).map(wrap) };
+    }
+  }
   return {
+    setRecord(fn) { recordFor = fn; },
+    asked,
+    TransactionRecordQuery,
+    TransactionId: { fromString: (s) => s },
     failContracts(v = true) { failContract = v; },
     ContractFunctionParameters,
     ContractExecuteTransaction,
@@ -92,7 +118,7 @@ export function fakeSdk() {
     Hbar: { fromTinybars: (t) => `${t} tinybars` },
     AccountId: { fromString: (s) => s },
     TopicId: { fromString: (s) => s },
-    Client: { forTestnet: () => ({ setOperator() { return this; }, close() {} }) },
+    Client: { forTestnet: () => ({ setOperator() { return this; }, close() {}, network: { "a:50211": acct("0.0.3"), "b:50211": acct("0.0.3"), "c:50211": acct("0.0.5") } }) },
     TopicCreateTransaction,
     TopicMessageSubmitTransaction,
     AccountCreateTransaction,

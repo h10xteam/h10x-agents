@@ -57,15 +57,15 @@ export function buildState(messages, { boardAccount } = {}) {
       for (const k of ["provider", "model", "payout", "status", "reason"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
-      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey) });
+      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null });
     } else if (msg.type === "task" && msg.id) {
-      tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], results: {} });
+      tasks.set(msg.id, { id: msg.id, at, sequence, account: msg.account, timestamp: msg.timestamp, reward: Number(msg.reward ?? 0), workers: msg.workers ?? [], code: /^[0-9a-f]{40}$/.test(msg.code ?? "") ? msg.code : null, results: {} });
     } else if (msg.task && tasks.has(msg.task) && msg.agent) {
       const t = tasks.get(msg.task);
       const r = (t.results[msg.agent] ??= { agent: msg.agent });
       if (msg.type === "result") Object.assign(r, { model: msg.model, ms: msg.ms ?? null, tokens: msg.tokens ?? null, tools: msg.tools ?? null, error: msg.answer?.error ?? null });
       if (msg.type === "score") Object.assign(r, { score: Number(msg.score), passed: !!msg.passed, right: msg.right, items: msg.items });
-      if (msg.type === "payment") Object.assign(r, { paid: { tinybars: Number(msg.tinybars ?? 0), txId: msg.txId ?? null, to: msg.to ?? null } });
+      if (msg.type === "payment") Object.assign(r, { paid: { tinybars: Number(msg.tinybars ?? 0), txId: msg.txId ?? null, to: msg.to ?? null, confirmed: msg.confirmed ?? null, landed: msg.landed ?? null } });
       if (msg.type === "feedback") Object.assign(r, { feedback: { value: Number(msg.value) / 10 ** Number(msg.decimals ?? 0), txId: msg.txId ?? null } });
     }
   }

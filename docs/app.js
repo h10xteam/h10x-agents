@@ -6,6 +6,7 @@ const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
 const BOARD_ACCOUNT = "0.0.11696126";
 const HASHSCAN = "https://hashscan.io/testnet";
+const REPO = "https://github.com/h10xteam/h10x-rebalance-market";
 const REFRESH_MS = 20_000;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -27,7 +28,7 @@ function companyLine(c) {
     return `<span>✓ ${c.update ? `Signed an update to ${whose}` : `Signed ${whose}`}: ${esc(lim(c.limits?.[0]))}</span>`;
   }
   if (c.action === "mandate" && c.verdict === "refused") return `<span class="ko-text">✗ Refused a mandate over its leash</span>`;
-  if (c.action === "second-opinion") return `<span>✓ Paid ${esc(c.to)} ${hbar(Number(c.tinybars))} for confirming its answer, through ${esc(c.agent)}</span>`;
+  if (c.action === "second-opinion") return `<span>✓ Paid ${esc(c.to)} ${hbar(Number(c.tinybars))} for confirming its answer, through ${esc(c.agent)}${proofMark(c)}</span>`;
   if (c.action === "allowance") return `<span>${c.verdict === "signed" ? "✓ Approved" : "✗ Refused"} an allowance to Agent Accounts</span>`;
   return "";
 }
@@ -60,6 +61,15 @@ function agentCard(a) {
   </article>`;
 }
 
+// A payment the verifier checked against a consensus node's record (or reconciled by its used intent nonce)
+function proofMark(p) {
+  const c = p?.confirmed;
+  if (c && !c.problems) return ` · <span class="ok-text" title="The record from consensus node ${esc(c.by)} shows this exact transfer">✓ confirmed by the network</span>`;
+  if (c?.problems) return ` · <span class="ko-text" title="${esc(c.problems.join("; "))}">✗ not confirmed by the network</span>`;
+  if (p?.landed) return ` · <span title="The reply was lost; Agent Accounts shows the intent nonce used">landed (${esc(p.landed)})</span>`;
+  return "";
+}
+
 function roundsTable(tasks, agents) {
   const names = agents.map((a) => a.name);
   const head = `<tr><th>Task</th>${names.map((n) => `<th>${esc(n)}</th>`).join("")}</tr>`;
@@ -71,12 +81,13 @@ function roundsTable(tasks, agents) {
       const score = typeof r.score === "number" ? `<span class="score ${ok ? "ok" : "ko"}">${ok ? "✓" : "✗"} ${r.score}</span>` : `<span class="muted">no score</span>`;
       const detail = r.error ? esc(r.error) : [r.ms ? `${(r.ms / 1000).toFixed(1)} s` : null, r.tokens ? `${r.tokens.toLocaleString("en-US")} tokens` : null].filter(Boolean).join(" · ");
       const link = r.paid ? txLink(r.paid.txId) : null;
-      const paid = r.paid ? `<small>paid ${hbar(r.paid.tinybars)}${link ? ` · <a href="${link}">tx</a>` : ""}</small>` : "";
+      const paid = r.paid ? `<small>paid ${hbar(r.paid.tinybars)}${link ? ` · <a href="${link}">tx</a>` : ""}${proofMark(r.paid)}</small>` : "";
       const fbLink = r.feedback ? txLink(r.feedback.txId) : null;
       const onchain = r.feedback ? `<small>ERC-8004 ${r.feedback.value.toFixed(2)}${fbLink ? ` · <a href="${fbLink}">tx</a>` : ""}</small>` : "";
       return `<td class="cell">${score}<small>${detail}</small>${paid}${onchain}</td>`;
     });
-    return `<tr><td class="cell"><b>${esc(t.id)}</b><small>${when(t.at)} · reward ${hbar(t.reward)}</small></td>${cells.join("")}</tr>`;
+    const code = t.code ? `<small>scored by code <a href="${REPO}/commit/${esc(t.code)}">${esc(t.code.slice(0, 7))}</a></small>` : "";
+    return `<tr><td class="cell"><b>${esc(t.id)}</b><small>${when(t.at)} · reward ${hbar(t.reward)}</small>${code}</td>${cells.join("")}</tr>`;
   });
   return head + (rows.join("") || `<tr><td class="muted" colspan="${names.length + 1}">No rounds yet.</td></tr>`);
 }
