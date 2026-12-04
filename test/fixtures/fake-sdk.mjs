@@ -15,6 +15,9 @@ export function fakeSdk() {
       this.fields[name] = v;
       return this;
     }
+    setMaxTransactionFee(v) {
+      return this.set("maxFee", v);
+    }
     execute() {
       sent.push({ kind: this.kind, ...this.fields });
       const n = sent.length;

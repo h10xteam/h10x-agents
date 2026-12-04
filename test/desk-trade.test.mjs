@@ -98,6 +98,7 @@ test("keeper setup: associates only what is missing and approves the vault and t
   await setupKeeper({ sdk, accountId: "0.0.9002", keyDer: "der-secret-2", associateTokens: ["0.0.2", "0.0.99"], components: comps, vaultId: "0.0.10872949", routerV2Id: "0.0.1414040", quoteId: "0.0.1", h10xId: "0.0.99" });
   const assoc = sdk.sent.find((s) => s.kind === "associate");
   assert.deepEqual(assoc.tokens, ["0.0.2", "0.0.99"]);
+  assert.equal(assoc.maxFee, "3000000000 tinybars", "a fee ceiling high enough for ten associations");
   const list = sdk.sent.find((s) => s.kind === "allowances").list.map(([t, , spender]) => `${t}>${spender}`);
   assert.deepEqual(list, ["0.0.1>0.0.10872949", "0.0.2>0.0.10872949", "0.0.3>0.0.10872949", "0.0.99>0.0.10872949", "0.0.99>0.0.1414040", "0.0.1>0.0.1414040"]);
   const snap = await snapWith();

@@ -21,6 +21,7 @@ export const GAS = { rebalance: 2_000_000, issue: 450_000, redeem: 450_000, swap
 export const DEADLINE_S = 300;
 const BPS = 10_000n;
 export const ALLOWANCE = 9_000_000_000_000_000; // raw units; far above any inventory, below int64
+const SETUP_MAX_FEE_TINYBARS = 3_000_000_000; // 30 HBAR ceiling: associating ten tokens costs more than the SDK default allows
 
 // ── encoders ────────────────────────────────────────────────────────────────────────────────────────────────────
 export const encodeRebalanceV1 = ({ path, amountIn, minAmountOut, deadline }) =>
@@ -177,11 +178,15 @@ export async function setupKeeper({ sdk, accountId, keyDer, associateTokens = []
   const done = [];
   try {
     if (associateTokens.length) {
-      const r = await new sdk.TokenAssociateTransaction().setAccountId(sdk.AccountId.fromString(accountId)).setTokenIds(associateTokens.map((t) => sdk.TokenId.fromString(t))).execute(client);
+      const r = await new sdk.TokenAssociateTransaction()
+        .setAccountId(sdk.AccountId.fromString(accountId))
+        .setTokenIds(associateTokens.map((t) => sdk.TokenId.fromString(t)))
+        .setMaxTransactionFee(sdk.Hbar.fromTinybars(SETUP_MAX_FEE_TINYBARS))
+        .execute(client);
       await r.getReceipt(client);
       done.push({ what: "associate", txId: r.transactionId.toString() });
     }
-    const tx = new sdk.AccountAllowanceApproveTransaction();
+    const tx = new sdk.AccountAllowanceApproveTransaction().setMaxTransactionFee(sdk.Hbar.fromTinybars(SETUP_MAX_FEE_TINYBARS));
     for (const t of [...new Set([...components, quoteId])]) tx.approveTokenAllowance(sdk.TokenId.fromString(t), sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(vaultId), ALLOWANCE);
     tx.approveTokenAllowance(sdk.TokenId.fromString(h10xId), sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(vaultId), ALLOWANCE);
     tx.approveTokenAllowance(sdk.TokenId.fromString(h10xId), sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(routerV2Id), ALLOWANCE);
