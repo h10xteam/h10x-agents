@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
-import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=30";
-import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=31";
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=32";
+import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=32";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
@@ -176,6 +176,26 @@ function budgetNow(c) {
     ok: c.verdict !== "cut",
     html: `Budget for ${esc(c.agent ?? "its hires")} at Agent Accounts: <b>${hb(c.tinybars)}</b>${c.cap?.level ? ` (${esc(c.cap.level)})` : ""}, ${c.verdict === "cut" ? "cut" : "refilled"}${from} with its own key · ${esc(when(c.at))}${proof}${l ? ` · <a href="${l}">tx</a>` : ""}`,
   };
+}
+
+// The credit report: each agent's record, its rating and what that rating lets it spend, all from the board
+function creditTable(agents) {
+  if (!agents.length) return `<tr><td class="small">No agents yet.</td></tr>`;
+  const head = `<tr><th>Agent</th><th>Rating</th><th>Record</th><th>May spend through Agent Accounts</th><th>Budget for its hires, on chain</th></tr>`;
+  const rows = agents.map((a) => {
+    const au = a.autonomy;
+    const retired = a.status === "retired";
+    const passed = a.rounds.filter((r) => (typeof r.passed === "boolean" ? r.passed : r.score >= 0.9)).length;
+    const failed = a.rounds.filter((r) => r.score < 0.5).length;
+    const b = [...a.company].reverse().find((c) => c.action === "budget");
+    const l = b ? txLink(b.txId) : null;
+    const budget = b ? `${hb(b.tinybars)}${b.agent ? ` <small>for ${esc(b.agent)} · ${b.verdict === "cut" ? "cut" : "refilled"} ${esc(when(b.at))}${l ? ` · <a href="${l}">tx</a>` : ""}</small>` : ""}` : "—";
+    return `<tr><td>${avatar(a.name, retired)} ${esc(a.name)}</td>
+      <td>${retired ? `<span class="pill">Retired</span><small>record kept</small>` : levelPill(au)}</td>
+      <td>${au.rounds} measured rounds<small>${passed} passed · ${failed} failed</small></td>
+      <td>${retired ? "—" : `${hb(au.maxPerTx)} per payment · ${hb(au.dailyCap)} a day`}</td><td>${retired ? "—" : budget}</td></tr>`;
+  });
+  return head + rows.join("");
 }
 
 function agentCard(a) {
@@ -384,6 +404,7 @@ async function refresh() {
     $("ladder").innerHTML = lad.grid;
     $("next-steps").innerHTML = lad.next;
     $("agent-cards").innerHTML = agents.length ? agents.map(agentCard).join("") : `<p class="small">No agents yet.</p>`;
+    document.querySelector("#credit-table tbody").innerHTML = creditTable(agents);
     const d = desks.at(-1);
     if (d) {
       $("desk-figures").innerHTML = deskFigures(d);

@@ -67,6 +67,7 @@ p { margin: 0; }
 .nav a { color: var(--text-2); font-size: 15px; white-space: nowrap; }
 .nav a:hover { color: var(--text); text-decoration: none; }
 @media (min-width: 1000px) { .nav { display: flex; } }
+@media (min-width: 1000px) and (max-width: 1199px) { .nav { gap: 16px; } .nav a { font-size: 14px; } .brand span { display: none; } }
 .live { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 6px 12px; white-space: nowrap; }
 .live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
@@ -138,6 +139,7 @@ p { margin: 0; }
 .flow-node.is-key b, .flow-node.is-key .num { color: var(--mint); border-color: var(--mint-line); }
 @media (min-width: 980px) {
   .flow { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; }
+  .flow.flow-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .flow-node:not(:last-child)::after { content: ""; position: absolute; right: -22px; top: 30px; width: 16px; height: 1px; background: var(--line-2); }
   .flow-node:not(:last-child)::before { content: ""; position: absolute; right: -22px; top: 27px; width: 6px; height: 6px;
     border-right: 1px solid var(--line-2); border-top: 1px solid var(--line-2); transform: rotate(45deg); }
