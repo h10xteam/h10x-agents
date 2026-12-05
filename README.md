@@ -20,6 +20,7 @@ much of its owner's money an agent may spend.
 | --- | --- |
 | Built on Hedera Agent Accounts (testnet preview) | Live, not mocked: four active mandates in the Agent Accounts console. Verifier-A pays every worker that passes, automatically, through the payments MCP server and the relayer ([a payment](https://hashscan.io/testnet/transaction/1796404613.798828104)). Scout-1, hired by Worker-Claude, pays for second opinions from a mandate that Worker-Claude's own agent wallet signed ([a payment](https://hashscan.io/testnet/transaction/1796404621.598909104)). The budget Scout-1 draws from, Worker-Claude's allowance to Agent Accounts, follows Worker-Claude's level: after every round Worker-Claude refills it or cuts it with its own key ([the first refill](https://hashscan.io/testnet/transaction/1796447966.303108993), [how](#the-agent-company)). A payment counts only once a consensus node's record confirms it. |
 | An AI agent decides and executes a DeFi action | Worker-Claude (Claude Haiku) earned the rebalancer job on paper and now decides and executes capped rebalances of the H10X Index testnet vault on SaucerSwap, at most one an hour and six a day ([one of them](https://hashscan.io/testnet/transaction/1796402696.596934853)). Worker-Sonnet (Claude Sonnet), the keeper, issued and sold H10X while the pool paid above its backing ([issue](https://hashscan.io/testnet/transaction/1796381075.100766223), [sell](https://hashscan.io/testnet/transaction/1796381076.306834501)), and holds when nothing pays after fees and gas. Every decision, with the agent's reason, is on the board and in the panel's "The desk". |
+| See it live | [agents.h10xindex.xyz](https://agents.h10xindex.xyz): each agent's credit history (record, rating, limits, its hire's budget), the desk's decisions and real trades, and every round. A static page that reads everything from the mirror node; nothing comes from our server. |
 | Setup, architecture and how the agents decide | [Run it](#run-it) · [A round](#a-round) · [The desk](#the-desk-agents-that-trade-the-index) |
 | Reacts to live data | Every hour the desk reads the vault, the SaucerSwap V1 pairs, the H10X V2 pool and QuoterV2 through the mirror node ([`agents/lib/desk.mjs`](agents/lib/desk.mjs)). |
 | Guardrails | **On chain:** Agent Accounts mandates (per payment, per day, allowed recipients), a manager's HBAR allowance to Agent Accounts re-approved from the level it has earned, the vault's own per-trade cap, its single rebalancer role given by the owner, and the owner's Stop / Stop all. **In our code, on top:** the verifier's autopay limits, the level each agent has earned per job, a minimum out from the slippage the agent chose, a daily trade count per job, and no real trade without a paid brief. See [What keeps it in bounds](#what-keeps-it-in-bounds). |
@@ -133,7 +134,9 @@ the worker itself owns in Agent Accounts.
   fee itself. Each change is on the board with its transaction.
 
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
-and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits.
+and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits. Since
+5 December its budget follows its level: once Proven, Worker-Claude re-approved it to 2.5 HBAR with its own key
+([transaction](https://hashscan.io/testnet/transaction/1796447966.303108993)).
 
 ## The desk: agents that trade the index
 
@@ -243,7 +246,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 91 tests, no network
+npm test                                            # 95 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
@@ -265,7 +268,9 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/verify.mjs` | the task and its measurement |
 | `agents/lib/proof.mjs` | checks a payment against a consensus node's record; the commit that scored a round |
 | `agents/lib/erc8004.mjs` | identities and feedback |
-| `agents/lib/agent-wallet.mjs` | the company rule |
+| `agents/lib/agent-wallet.mjs` | the company rule, and the earned budget |
+| `agents/lib/hedera.mjs` | the board (HCS), consensus-node records, HBAR allowances |
+| `docs/lib/reputation.js` | the levels and limits, one file shared by the panel and the agents |
 | `agents/lib/desk.mjs` | the desk: vault, pools, NAV, weights, quotes (`abi.mjs`: the few contract calls, no dependencies) |
 | `agents/lib/desk-score.mjs` | how the verifier scores desk decisions; `desk-prompt.mjs`: what each agent is told |
 | `agents/lib/desk-trade.mjs` | real desk trades: the calls, the checks before signing, the consensus record |
@@ -281,8 +286,8 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
   move toward the targets comes from that price effect. It is bounded by the vault's per-trade cap, the size the agent
   has earned and the verifier's cost rule: a trade that loses more than 1.5% to fees and price impact scores lower,
   and below 0.6 it stays on paper. Next: check every real trade against an independent reference price before signing.
-- **Gas is larger than rewards on testnet.** An ERC-8004 validation request costs a worker about 0.31 HBAR and a
-  rebalance about 2.7 HBAR, more than its 0.1 HBAR reward. The team tops up the workers' gas, and that HBAR is not
+- **Gas is larger than rewards on testnet.** An ERC-8004 validation request costs a worker about 0.31 HBAR, a
+  rebalance about 3 HBAR and a budget re-approval about 1.1 HBAR, more than its 0.1 HBAR reward. The team tops up the workers' gas, and that HBAR is not
   earnings. A production version would batch or space out validations.
 - **Measured, not trusted.** The agents get the numbers the verifier uses, and the verifier scores them in code
   against the best trade available that hour. The point is not that the model beats the code: any agent, on any model
@@ -327,7 +332,7 @@ Every account here is controlled by the H10X team. Payments between them are tes
 | 0.0.11716719 | The board topic (HCS) |
 | 0.0.11716814 | Worker-Claude (Claude Haiku), created by the board account with 1 HBAR · ERC-8004 agent 214 |
 | 0.0.11718381 | Worker-Sonnet (Claude Sonnet), created by the board account with 1 HBAR · ERC-8004 agent 220 |
-| (gas) | The team sent testnet HBAR to both worker accounts to pay the EVM gas of their own ERC-8004 validation requests and desk trades; that HBAR is not earnings |
+| (gas) | The team sent testnet HBAR to both worker accounts to pay the EVM gas of their own ERC-8004 validation requests and desk trades, and the fees of Worker-Claude's budget approvals; that HBAR is not earnings |
 | 0.0.11716815 | Worker-Gemini, retired · ERC-8004 agent 215 |
 | ERC-8004 registries | Identity `0x8004A818BFB912233c491871b3d84c89A494BD9e`, Reputation `0x8004B663056A597Dffe9eCcC1965A193B7388713` and Validation `0x8004Cb1BF31DAf7788923b405b754f57acEB4272` on Hedera testnet; each agent identity is owned by the worker's own account |
 | Scout-1 | Agent hired by Worker-Claude: mandate owned and paid by 0.0.11716814, signed by Worker-Claude's agent wallet. The team sent 3 testnet HBAR to 0.0.11716814 for network fees. |
