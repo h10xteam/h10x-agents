@@ -2,7 +2,7 @@
 // agents. No dependencies: it runs in the browser and in Node.
 //
 // The leash: how much an agent may spend grows with its measured results and a failure cuts it back.
-//   Probation  new or recently failed          0.1 HBAR per payment, 0.5 HBAR a day
+//   Probation  new, recently failed, or last 5 average under 0.9   0.1 HBAR per payment, 0.5 HBAR a day
 //   Trusted    3+ rounds, last 5 average ≥ 0.9  0.5 HBAR per payment, 2 HBAR a day
 //   Proven     8+ rounds, last 10 average ≥ 0.95 and no failure in them   2 HBAR per payment, 5 HBAR a day
 // A score below 0.5 in the last 3 rounds sends the agent back to Probation.
@@ -41,7 +41,8 @@ export function autonomy(scores) {
   if (n && last(3).some((s) => s < FAIL)) why = "a failed round in the last 3 cut it back";
   else if (level === 2) why = `${n} rounds, last 10 average ${round3(avg(last(10)))}`;
   else if (level === 1) why = `${n} rounds, last 5 average ${round3(avg(last(5)))}`;
-  else why = n ? `${n} round(s) so far, last 5 average ${round3(avg(last(5)))}` : "no rounds yet";
+  else if (n >= 3) why = `last 5 average ${round3(avg(last(5)))}, under the 0.9 that Trusted needs`;
+  else why = n ? `${n} round(s) so far, Trusted needs 3` : "no rounds yet";
   const k = level === 2 ? null : roundsToNext(scores, level);
   const next = level === 2 ? "top level" : `${k} more round${k === 1 ? "" : "s"} scoring 1.0`;
   return { ...LEVELS[level], reputation, rounds: n, why, next };
@@ -84,7 +85,7 @@ export function buildState(messages, { boardAccount } = {}) {
       for (const k of ["provider", "model", "payout", "status", "reason"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
-      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null, mandate: msg.mandate ?? null });
+      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null, mandate: msg.mandate ?? null, before: msg.before ?? null });
     } else if (msg.type === "desk" && msg.id) {
       desks.set(msg.id, {
         id: msg.id, at, sequence, nav: Number(msg.nav), price: Number(msg.price), premiumBps: Number(msg.premiumBps), teBps: Number(msg.teBps),

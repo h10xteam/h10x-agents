@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { DIAMOND, DIAMOND_ID, companyCap, consoleOrigin, decideHederaTx, decideTypedData, parsePersonalSign, signingParts } from "../agents/lib/agent-wallet.mjs";
+import { DIAMOND, DIAMOND_ID, budgetApproval, budgetPlan, companyCap, consoleOrigin, decideHederaTx, decideTypedData, parsePersonalSign, signingParts } from "../agents/lib/agent-wallet.mjs";
+import { approveHbarAllowance, hbarAllowance } from "../agents/lib/hedera.mjs";
 import { hire } from "../agents/tools/company.mjs";
 import { HEXKEY, fakeSdk } from "./fixtures/fake-sdk.mjs";
 
@@ -71,6 +72,37 @@ test("allowance: only HBAR, from this account, to Agent Accounts, up to what it 
   assert.match(decideHederaTx(s("1", { tokenApprovals: 1 }), ctx).reasons[0], /token or NFT/);
   assert.match(decideHederaTx(s("1", { payer: "0.0.1" }), ctx).reasons.at(-1), /paid by 0\.0\.1/);
   assert.equal(decideHederaTx({ type: "TokenAssociateTransaction", hbarApprovals: [] }, ctx).verdict, "ask");
+});
+
+test("earned budget: refilled under half of what it earned for its hires, cut over it; refills per day are limited, cuts never", () => {
+  const proven = companyCap(Array(9).fill(1));
+  const probation = companyCap([1, 1, 0.2]);
+  assert.deepEqual(budgetPlan({ remaining: 30_000_000n, cap: proven }), { action: "refill", target: 250_000_000n });
+  assert.deepEqual(budgetPlan({ remaining: 200_000_000n, cap: proven }), { action: "keep", target: 250_000_000n });
+  assert.deepEqual(budgetPlan({ remaining: 250_000_000n, cap: proven }), { action: "keep", target: 250_000_000n });
+  assert.deepEqual(budgetPlan({ remaining: 240_000_000n, cap: probation }), { action: "cut", target: 25_000_000n });
+  assert.deepEqual(budgetPlan({ remaining: 30_000_000n, cap: trusted }), { action: "refill", target: 100_000_000n });
+  assert.equal(budgetPlan({ remaining: 0n, cap: proven, refillsToday: 3 }).action, "keep");
+  assert.match(budgetPlan({ remaining: 0n, cap: proven, refillsToday: 3 }).why, /already refilled 3/);
+  assert.equal(budgetPlan({ remaining: 240_000_000n, cap: probation, refillsToday: 9 }).action, "cut");
+  // the approval it signs passes the same rule as an allowance asked for from the console
+  assert.equal(decideHederaTx(budgetApproval("0.0.11716814", 250_000_000n), { accountId: "0.0.11716814", cap: proven }).verdict, "auto");
+  assert.equal(decideHederaTx(budgetApproval("0.0.11716814", 600_000_000n), { accountId: "0.0.11716814", cap: proven }).verdict, "refuse");
+});
+
+test("budget on chain: the remaining allowance read from the mirror node, the approval signed and paid by the worker", async () => {
+  const json = (o) => new Response(JSON.stringify(o), { status: 200 });
+  const seen = [];
+  const left = await hbarAllowance("https://mirror.test", "0.0.11716814", DIAMOND_ID, async (u) => (seen.push(u), json({ allowances: [{ owner: "0.0.11716814", spender: DIAMOND_ID, amount: 30000000, amount_granted: 100000000 }] })));
+  assert.equal(left, 30_000_000n, "what remains, not what was granted");
+  assert.deepEqual(seen, [`https://mirror.test/api/v1/accounts/0.0.11716814/allowances/crypto?spender.id=${DIAMOND_ID}`]);
+  assert.equal(await hbarAllowance("https://mirror.test", "0.0.11716814", DIAMOND_ID, async () => json({ allowances: [] })), 0n);
+  const sdk = fakeSdk();
+  const r = await approveHbarAllowance({ sdk, accountId: "0.0.11716814", keyDer: "der-secret-claude", spender: DIAMOND_ID, tinybars: 250_000_000n });
+  const tx = sdk.sent.find((s) => s.kind === "allowances");
+  assert.deepEqual(tx.list, [["HBAR", "0.0.11716814", DIAMOND_ID, "250000000 tinybars"]]);
+  assert.equal(tx.maxFee, "300000000 tinybars");
+  assert.deepEqual([r.status, r.txId], ["SUCCESS", "0.0.11696126@1700000001.0"]);
 });
 
 test("personal_sign in either parameter order, only for this address", () => {

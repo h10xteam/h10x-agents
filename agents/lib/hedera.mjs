@@ -108,6 +108,33 @@ export async function hederaClient({ operator, keyText, sdk }) {
   };
 }
 
+// An HBAR allowance from a worker's own account to a spender (Agent Accounts), signed and paid by that worker.
+// Approving sets the amount (it does not add to it). The receipt comes from a consensus node, and the SDK throws
+// if its status is not SUCCESS.
+export async function approveHbarAllowance({ sdk, accountId, keyDer, spender, tinybars, maxFeeTinybars = 300_000_000 }) {
+  sdk = sdk ?? (await loadSdk());
+  const client = sdk.Client.forTestnet().setOperator(sdk.AccountId.fromString(accountId), sdk.PrivateKey.fromStringDer(keyDer));
+  try {
+    const resp = await new sdk.AccountAllowanceApproveTransaction()
+      .approveHbarAllowance(sdk.AccountId.fromString(accountId), sdk.AccountId.fromString(spender), sdk.Hbar.fromTinybars(String(tinybars)))
+      .setMaxTransactionFee(sdk.Hbar.fromTinybars(String(maxFeeTinybars)))
+      .execute(client);
+    const receipt = await resp.getReceipt(client);
+    return { txId: resp.transactionId.toString(), status: receipt.status?.toString() ?? "SUCCESS" };
+  } finally {
+    client.close();
+  }
+}
+
+// What is left of an account's HBAR allowance to a spender, from the mirror node ("amount" is what remains of
+// "amount_granted"); 0 when there is none.
+export async function hbarAllowance(mirror, owner, spender, fetchImpl = globalThis.fetch) {
+  const res = await fetchImpl(`${mirror}/api/v1/accounts/${owner}/allowances/crypto?spender.id=${spender}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Mirror node: HTTP ${res.status} reading ${owner}'s HBAR allowances`);
+  const a = ((await res.json()).allowances ?? []).find((x) => x.spender === spender);
+  return BigInt(a?.amount ?? 0);
+}
+
 // The public key the mirror node has for an account (to check the stored key really is that account's key).
 export async function accountInfo(mirror, accountId, fetchImpl = globalThis.fetch) {
   const res = await fetchImpl(`${mirror}/api/v1/accounts/${accountId}`, { signal: AbortSignal.timeout(15_000) });

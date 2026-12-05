@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { extractJson, mirrorTool, pickGeminiModel, runClaude, runGemini } from "../agents/lib/llm.mjs";
-import { loadTeam, teamFile } from "../agents/lib/team.mjs";
+import { loadTeam, saveWorkerFields, teamFile } from "../agents/lib/team.mjs";
 import { compactAnswer, consensusTimestamp, score, taskPrompt, truthAt } from "../agents/lib/verify.mjs";
 import { round } from "../agents/tools/round.mjs";
 import { ledgerFile, spentToday } from "../agents/lib/autopay.mjs";
@@ -329,6 +329,75 @@ test("a hire is paid through only while its mandate fits the manager's current l
   assert.ok(!fell.posted.some((m) => m.action === "second-opinion"));
   const blind = await run({ board: new Error("mirror down") });
   assert.equal(blind.scout, undefined, "no leash known: nothing paid through the hire");
+});
+
+test("the manager's budget at Agent Accounts follows its level, signed with its own key: refilled when low, cut when it fails", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  saveWorkerFields(home, "Worker-Claude", { accountId: "0.0.9001", keyFile: "/k/claude.der" });
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const bad = '{"hbar":"1","tokens":[]}';
+  const cfg = {
+    ...config,
+    workers: [{ ...config.workers[0], payout: null }],
+    company: { budget: { manager: "Worker-Claude", for: "Scout-1", minBalanceHbar: "2", maxRefillsPerDay: 1 } },
+  };
+  const NOW = 1796319446797; // 3 Dec 2026, UTC
+  const history = (scores) =>
+    scores.flatMap((sc, i) => [
+      { sequence: 2 * i + 1, at: `${i}.0`, payer: config.operator, msg: { v: 1, type: "task", id: `t${i}`, workers: ["Worker-Claude"] } },
+      { sequence: 2 * i + 2, at: `${i}.1`, payer: config.operator, msg: { v: 1, type: "score", task: `t${i}`, agent: "Worker-Claude", score: sc, passed: sc >= 0.9 } },
+    ]);
+  const refilledToday = { sequence: 999, at: "1796319000.0", payer: config.operator, msg: { v: 1, type: "company", manager: "Worker-Claude", action: "budget", verdict: "refill", tinybars: "250000000" } };
+  const run = async ({ answer = good, left, balance = 1_000_000_000, board = history(Array(9).fill(1)), auto = true }) => {
+    const approved = [];
+    const lines = [];
+    const sdk = fakeSdk();
+    const fetchImpl = async (u) => {
+      if (u.includes("/api/v1/balances")) return json({ balances: [TRUTH_ROW] });
+      if (u.includes("/allowances/crypto")) return json({ allowances: [{ owner: "0.0.9001", spender: "0.0.11426068", amount: left, amount_granted: 100_000_000 }] });
+      if (u.endsWith("/api/v1/accounts/0.0.9001")) return json({ account: "0.0.9001", balance: { balance } });
+      return json({});
+    };
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key"]), home, sdk, fetchImpl, auto, retryDelayMs: 0, now: () => NOW,
+      confirm: async () => "y",
+      runWorkerImpl: async () => ({ text: answer, usage: null }),
+      readBoardImpl: async () => board,
+      readKey: (file) => (file === "/k/claude.der" ? "der-secret-claude" : "?"),
+      payImpl: async () => ({ ok: true, result: { txId: "0.0.1@1.1" } }),
+      approveImpl: async (a) => (approved.push(a), { txId: "0.0.9001@1796319500.000000001", status: "SUCCESS" }),
+      out: (l) => lines.push(l),
+    });
+    const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
+    return { approved, budget: posted.find((m) => m.action === "budget"), text: lines.join("\n") };
+  };
+
+  // Proven, 0.30 HBAR left: refilled to 2.5 HBAR (half of its 5 HBAR a day), from its own account, on the board
+  const proven = await run({ left: 30_000_000 });
+  assert.deepEqual(proven.approved.map((a) => [a.accountId, a.keyDer, a.spender, a.tinybars]), [["0.0.9001", "der-secret-claude", "0.0.11426068", 250_000_000n]]);
+  const b = proven.budget;
+  assert.deepEqual([b.manager, b.verdict, b.agent, b.tinybars, b.before, b.cap.level, b.txId], ["Worker-Claude", "refill", "Scout-1", "250000000", "30000000", "Proven", "0.0.9001@1796319500.000000001"]);
+  assert.equal(b.confirmed.status, "SUCCESS");
+  // it fails this round: Probation, and the budget is cut at once to 0.25 HBAR
+  const fell = await run({ answer: bad, left: 240_000_000 });
+  assert.deepEqual(fell.approved.map((a) => a.tinybars), [25_000_000n]);
+  assert.deepEqual([fell.budget.verdict, fell.budget.cap.level], ["cut", "Probation"]);
+  // enough left: nothing signed, no fee
+  const kept = await run({ left: 200_000_000 });
+  assert.deepEqual([kept.approved.length, kept.budget], [0, undefined]);
+  // too little HBAR for the fee: nothing signed
+  const poor = await run({ left: 30_000_000, balance: 150_000_000 });
+  assert.equal(poor.approved.length, 0);
+  assert.match(poor.text, /under 2 HBAR: no fee spent/);
+  // refills per day are limited (1 here); a cut is never held back
+  const again = await run({ left: 30_000_000, board: [...history(Array(9).fill(1)), refilledToday] });
+  assert.equal(again.approved.length, 0);
+  assert.match(again.text, /already refilled 1 time\(s\) today/);
+  const cutAnyway = await run({ answer: bad, left: 240_000_000, board: [...history(Array(9).fill(1)), refilledToday] });
+  assert.deepEqual(cutAnyway.approved.map((a) => a.tinybars), [25_000_000n]);
+  // only in --auto: a round run by hand leaves the budget alone
+  const byHand = await run({ left: 30_000_000, auto: false });
+  assert.equal(byHand.approved.length, 0);
 });
 
 test("the round remembers each mandate's agent key and passes it to the next payment", async () => {

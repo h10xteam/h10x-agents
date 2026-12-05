@@ -5,6 +5,8 @@
 //   3. the verifier measures every answer against the mirror node and publishes the score
 //   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment), and each
 //      payment is then checked against a consensus node's record of it, not taken on the relayer's word
+//   5. the agent company: with --auto, the manager sets its allowance to Agent Accounts (what its hires draw from) to
+//      what it has earned; then it pays the worker that confirmed its answer, through its hire
 //
 //   hagente correr agents/tools/round.mjs            asks before each payment
 //   hagente correr agents/tools/round.mjs --auto     pays by itself, within the autopay limits of the config
@@ -17,7 +19,7 @@ import readline from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
-import { companyCap } from "../lib/agent-wallet.mjs";
+import { DIAMOND_ID, budgetApproval, budgetPlan, companyCap, decideHederaTx } from "../lib/agent-wallet.mjs";
 import { encodeMessage, readBoard } from "../lib/board.mjs";
 import {
   REPUTATION_REGISTRY,
@@ -31,7 +33,7 @@ import {
   toHex,
 } from "../lib/erc8004.mjs";
 import { loadConfig } from "../lib/config.mjs";
-import { hederaClient } from "../lib/hedera.mjs";
+import { accountInfo, approveHbarAllowance, hbarAllowance, hederaClient } from "../lib/hedera.mjs";
 import { extractJson, mirrorTool, runWorker } from "../lib/llm.mjs";
 import { checkPayment, codeVersion } from "../lib/proof.mjs";
 import { preview } from "../lib/redact.mjs";
@@ -75,6 +77,7 @@ export async function round({
   readKey = (file) => fs.readFileSync(file, "utf8").trim(),
   code = codeVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")),
   runWorkerImpl = runWorker,
+  approveImpl = approveHbarAllowance,
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
   const team = loadTeam(config, home);
@@ -349,8 +352,68 @@ export async function round({
       }
     }
 
-    // The agent company: the manager shares part of its reward with the worker whose answer confirmed its own,
-    // paid by the manager's hire (its sub-mandate), from what the manager earned
+    // The agent company. A manager's leash is measured on the board: its past scores and this round's (read once).
+    let leash = null;
+    const managerCap = async (name, current) => {
+      if (leash?.name === name) return leash.cap;
+      const { agents } = buildState(await readBoardImpl(config.mirror, config.board, { fetchImpl }), { boardAccount: config.operator });
+      const me = agents.find((a) => a.name === name);
+      const past = (me?.rounds ?? []).filter((x) => x.task !== task.id).map((x) => x.score);
+      const cap = companyCap(typeof current === "number" ? [...past, current] : past);
+      leash = { name, cap, company: me?.company ?? [] };
+      return cap;
+    };
+    const dayOf = (at) => (at ? utcDay(Number(String(at).split(".")[0]) * 1000) : null);
+
+    // The manager's budget: what its hires draw through Agent Accounts is an HBAR allowance from the manager's own
+    // account. After every round the manager checks it against what it has earned for them (half of its own daily
+    // limit): cut at once when over it (its level dropped), refilled when under half of it. It signs the approval
+    // with its own key and pays the fee.
+    const bud = config.company?.budget;
+    if (auto && !noPay && bud?.manager) {
+      const mw = team.find((w) => w.name === bud.manager);
+      const mr = results.find((r) => r.worker.name === bud.manager);
+      out(`\n${bud.manager}'s budget at Agent Accounts`);
+      try {
+        if (!mw?.keyFile || !mw.payout) throw new Error("no account or key in the box");
+        const cap = await managerCap(bud.manager, mr?.measured?.score);
+        const left = await hbarAllowance(config.mirror, mw.payout, DIAMOND_ID, fetchImpl);
+        const today = utcDay(now());
+        const refillsToday = leash.company.filter((c) => c.action === "budget" && c.verdict === "refill" && dayOf(c.at) === today).length;
+        const plan = budgetPlan({ remaining: left, cap, refillsToday, maxRefills: Number(bud.maxRefillsPerDay ?? 3) });
+        out(`  ${formatHbar(left)} left for its hires · ${cap.level}: it has earned ${formatHbar(plan.target)} a day for them`);
+        if (plan.action === "keep") {
+          out(`  kept as it is${plan.why ? ` (${plan.why})` : ""}`);
+        } else {
+          // the same company rule its agent wallet applies to an allowance asked for from the console
+          const guard = decideHederaTx(budgetApproval(mw.payout, plan.target), { accountId: mw.payout, cap });
+          if (guard.verdict !== "auto") throw new Error(`its wallet rule refuses it: ${guard.reasons.join("; ")}`);
+          const balance = (await accountInfo(config.mirror, mw.payout, fetchImpl)).tinybars;
+          const floor = parseHbar(String(bud.minBalanceHbar ?? "2"));
+          if (balance < floor) {
+            out(`  ✗ ${bud.manager} holds ${formatHbar(balance)}, under ${formatHbar(floor)}: no fee spent on it this round`);
+          } else {
+            const tx = await approveImpl({ sdk: client.sdk, accountId: mw.payout, keyDer: readKey(mw.keyFile), spender: DIAMOND_ID, tinybars: plan.target });
+            out(`  ✓ ${plan.action === "cut" ? "cut" : "refilled"} to ${formatHbar(plan.target)}, signed with its own key · ${tx.status} · ${tx.txId}`);
+            await post(
+              client,
+              config.board,
+              {
+                type: "company", manager: bud.manager, action: "budget", verdict: plan.action, agent: bud.for ?? null, task: task.id,
+                tinybars: plan.target.toString(), before: left.toString(), cap: { level: cap.level }, txId: tx.txId,
+                ...(tx.status === "SUCCESS" ? { confirmed: { by: "consensus node receipt", status: tx.status } } : {}),
+              },
+              out,
+            );
+          }
+        }
+      } catch (e) {
+        out(`  ✗ ${preview(e?.message ?? String(e), 200)}`);
+      }
+    }
+
+    // The manager shares part of its reward with the worker whose answer confirmed its own, paid by the manager's
+    // hire (its sub-mandate), from what the manager earned
     const so = config.company?.secondOpinion;
     if (!noPay && so) {
       const mgr = results.find((r) => r.worker.name === so.manager);
@@ -363,9 +426,7 @@ export async function round({
         // A mandate signed during a good run is not used after the manager's leash shrinks below it.
         let ceiling = null;
         try {
-          const { agents } = buildState(await readBoardImpl(config.mirror, config.board, { fetchImpl }), { boardAccount: config.operator });
-          const past = (agents.find((a) => a.name === so.manager)?.rounds ?? []).filter((x) => x.task !== task.id).map((x) => x.score);
-          const cap = companyCap([...past, mgr.measured.score]);
+          const cap = await managerCap(so.manager, mgr.measured.score);
           ceiling = { maxPerTx: cap.maxPerTx, dailyCap: cap.dailyCap };
           out(`  ${so.manager} is ${cap.level}: it may hand out up to ${formatHbar(cap.maxPerTx)} per payment and ${formatHbar(cap.dailyCap)} a day`);
         } catch (e) {

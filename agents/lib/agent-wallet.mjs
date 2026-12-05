@@ -34,6 +34,28 @@ export function companyCap(scores) {
   };
 }
 
+// The manager's budget at Agent Accounts: the HBAR allowance its hires draw from, owner-wide. It is kept at what the
+// manager has earned for its hires (half of its own daily limit, cap.dailyCap): refilled when under half of that,
+// cut at once when over it. Each approval costs the manager a fee (about 1 HBAR on testnet), so refills are limited
+// per day; a cut is never held back.
+export function budgetPlan({ remaining, cap, refillsToday = 0, maxRefills = 3 }) {
+  const target = BigInt(cap.dailyCap);
+  const left = BigInt(remaining);
+  if (left > target) return { action: "cut", target };
+  if (left * 2n < target) {
+    if (refillsToday >= maxRefills) return { action: "keep", target, why: `already refilled ${refillsToday} time(s) today` };
+    return { action: "refill", target };
+  }
+  return { action: "keep", target };
+}
+
+// The approval the budget step signs, in the summary shape the agent wallet decides on.
+export const budgetApproval = (owner, tinybars) => ({
+  type: "AccountAllowanceApproveTransaction",
+  hbarApprovals: [{ owner, spender: DIAMOND_ID, tinybars: String(tinybars) }],
+  payer: owner,
+});
+
 export const consoleOrigin = (url) => {
   try {
     const host = new URL(url).hostname.toLowerCase();

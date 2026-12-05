@@ -123,6 +123,7 @@ export function fakeSdk() {
   class AccountAllowanceApproveTransaction extends Tx {
     constructor() { super("allowances"); this.fields.list = []; }
     approveTokenAllowance(token, owner, spender, amount) { this.fields.list.push([token, owner, spender, amount]); return this; }
+    approveHbarAllowance(owner, spender, amount) { this.fields.list.push(["HBAR", owner, spender, amount]); return this; }
   }
   return {
     setRecord(fn) { recordFor = fn; },

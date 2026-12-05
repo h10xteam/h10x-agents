@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
 import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=30";
-import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=30";
+import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=31";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
@@ -22,7 +22,7 @@ const acctLink = (id) => (id ? `<a href="${HASHSCAN}/account/${esc(id)}">${esc(i
 const signedPct = (bps) => `${bps >= 0 ? "+" : ""}${(bps / 100).toFixed(2)}%`;
 const hb = (tinybars) => hbar(Number(tinybars ?? 0));
 const short = (name) => String(name ?? "").replace(/^Worker-/, "");
-const LEVEL_RULE = ["new, or a failure in the last 3", "3+ scores, last 5 average ≥ 0.9", "8+ scores, last 10 average ≥ 0.95"];
+const LEVEL_RULE = ["new, a failed round in the last 3, or a last-5 average under 0.9", "3+ scores, last 5 average ≥ 0.9", "8+ scores, last 10 average ≥ 0.95"];
 
 // Avatars: one colour per agent, in board order; retired agents greyed out.
 let palette = new Map();
@@ -167,11 +167,23 @@ function companyLine(c) {
   return null;
 }
 
+// The manager's latest budget change at Agent Accounts, kept at the top of its company feed
+function budgetNow(c) {
+  const l = txLink(c.txId);
+  const proof = c.confirmed && !c.confirmed.problems ? " · ✓ confirmed by the network" : "";
+  const from = c.before !== null && c.before !== undefined ? ` from ${hb(c.before)}` : "";
+  return {
+    ok: c.verdict !== "cut",
+    html: `Budget for ${esc(c.agent ?? "its hires")} at Agent Accounts: <b>${hb(c.tinybars)}</b>${c.cap?.level ? ` (${esc(c.cap.level)})` : ""}, ${c.verdict === "cut" ? "cut" : "refilled"}${from} with its own key · ${esc(when(c.at))}${proof}${l ? ` · <a href="${l}">tx</a>` : ""}`,
+  };
+}
+
 function agentCard(a) {
   const au = a.autonomy;
   const retired = a.status === "retired";
   const scores = a.rounds.map((r) => r.score);
-  const company = a.company.map(companyLine).filter(Boolean);
+  const budget = [...a.company].reverse().find((c) => c.action === "budget");
+  const company = [...(budget ? [budgetNow(budget)] : []), ...a.company.filter((c) => c.action !== "budget").map(companyLine).filter(Boolean).slice(-3).reverse()];
   const opinions = a.company.filter((c) => c.action === "second-opinion");
   const tile = (k, v) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`;
   const deskJob = (label, d) =>
@@ -191,7 +203,7 @@ function agentCard(a) {
       <span class="small">${esc(au.why)}. Next: ${esc(au.next)}. Paid into ${acctLink(a.payout)}.</span></div>`}
     ${!retired && (a.desk.rebalance.rounds || a.desk.keeper.rounds) ? `<div class="agent-block"><span class="k">At the desk</span><div class="jobs">${deskJob("Rebalancer", a.desk.rebalance)}${deskJob("Keeper", a.desk.keeper)}</div>${a.x402?.count ? `<span class="small">Bought ${a.x402.count} desk brief(s) over x402 for ${hb(a.x402.tinybars)}, from what it earned.</span>` : ""}</div>` : ""}
     ${company.length ? `<div class="agent-block"><span class="k">Agent company${opinions.length ? ` · ${opinions.length} second opinions paid` : ""}</span>
-      <ul class="feed">${company.slice(-3).reverse().map((c) => `<li class="${c.ok ? "ok-item" : "ko-item"}">${c.html}</li>`).join("")}</ul></div>` : ""}
+      <ul class="feed">${company.map((c) => `<li class="${c.ok ? "ok-item" : "ko-item"}">${c.html}</li>`).join("")}</ul></div>` : ""}
     ${a.erc8004 ? `<div class="agent-block erc" data-agent="${esc(a.erc8004.agentId)}"><span class="k">ERC-8004 on Hedera · <a href="${HASHSCAN}/contract/${IDENTITY_REGISTRY}">agent #${esc(a.erc8004.agentId)}</a></span>
       <span class="small summary">reading on-chain reputation…</span><span class="small validation"></span><span class="small execution"></span></div>` : ""}
   </article>`;

@@ -43,6 +43,12 @@
       "via": "Scout-1",
       "to": "Worker-Sonnet",
       "share": 0.2
+    },
+    "budget": {
+      "manager": "Worker-Claude",
+      "for": "Scout-1",
+      "minBalanceHbar": "2",
+      "maxRefillsPerDay": 3
     }
   },
   "desk": {

@@ -14,11 +14,11 @@ Built during ETHGlobal Agentic Markets (December 2026), live on Hedera testnet.
 
 | Requirement or extra point | Where to see it |
 | --- | --- |
-| Built on Hedera Agent Accounts (testnet preview) | Live, not mocked: four active mandates in the Agent Accounts console. Verifier-A pays every worker that passes, automatically, through the payments MCP server and the relayer ([a payment](https://hashscan.io/testnet/transaction/1796404613.798828104)). Scout-1, hired by Worker-Claude, pays for second opinions from a mandate that Worker-Claude's own agent wallet signed ([a payment](https://hashscan.io/testnet/transaction/1796404621.598909104)). A payment counts only once a consensus node's record confirms it. |
+| Built on Hedera Agent Accounts (testnet preview) | Live, not mocked: four active mandates in the Agent Accounts console. Verifier-A pays every worker that passes, automatically, through the payments MCP server and the relayer ([a payment](https://hashscan.io/testnet/transaction/1796404613.798828104)). Scout-1, hired by Worker-Claude, pays for second opinions from a mandate that Worker-Claude's own agent wallet signed ([a payment](https://hashscan.io/testnet/transaction/1796404621.598909104)). The budget Scout-1 draws from, Worker-Claude's allowance to Agent Accounts, follows Worker-Claude's level: after every round Worker-Claude refills it or cuts it with its own key ([how](#the-agent-company)). A payment counts only once a consensus node's record confirms it. |
 | An AI agent decides and executes a DeFi action | Worker-Claude (Claude Haiku) earned the rebalancer job on paper and now decides and executes capped rebalances of the H10X Index testnet vault on SaucerSwap, at most one an hour and six a day ([one of them](https://hashscan.io/testnet/transaction/1796402696.596934853)). Worker-Sonnet (Claude Sonnet), the keeper, issued and sold H10X while the pool paid above its backing ([issue](https://hashscan.io/testnet/transaction/1796381075.100766223), [sell](https://hashscan.io/testnet/transaction/1796381076.306834501)), and holds when nothing pays after fees and gas. Every decision, with the agent's reason, is on the board and in the panel's "The desk". |
 | Setup, architecture and how the agents decide | [Run it](#run-it) · [A round](#a-round) · [The desk](#the-desk-agents-that-trade-the-index) |
 | Reacts to live data | Every hour the desk reads the vault, the SaucerSwap V1 pairs, the H10X V2 pool and QuoterV2 through the mirror node ([`agents/lib/desk.mjs`](agents/lib/desk.mjs)). |
-| Guardrails | **On chain:** Agent Accounts mandates (per payment, per day, allowed recipients), the vault's own per-trade cap, its single rebalancer role given by the owner, and the owner's Stop / Stop all. **In our code, on top:** the verifier's autopay limits, the level each agent has earned per job, a minimum out from the slippage the agent chose, a daily trade count per job, and no real trade without a paid brief. See [What keeps it in bounds](#what-keeps-it-in-bounds). |
+| Guardrails | **On chain:** Agent Accounts mandates (per payment, per day, allowed recipients), a manager's HBAR allowance to Agent Accounts re-approved from the level it has earned, the vault's own per-trade cap, its single rebalancer role given by the owner, and the owner's Stop / Stop all. **In our code, on top:** the verifier's autopay limits, the level each agent has earned per job, a minimum out from the slippage the agent chose, a daily trade count per job, and no real trade without a paid brief. See [What keeps it in bounds](#what-keeps-it-in-bounds). |
 | Refusals on record | Every "no" is on the board too: Worker-Claude's agent wallet refused a 20 HBAR allowance, over the 2 HBAR a day it had earned ([message 30](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11716719/messages/30)); after six rebalances in a UTC day, the next decision stays on paper ([message 385](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11716719/messages/385)); Worker-Sonnet's rebalances stay on paper while Worker-Claude holds the job ([message 327](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11716719/messages/327)). |
 | Audit trail on HCS | The board, topic [0.0.11716719](https://hashscan.io/testnet/topic/0.0.11716719): every job, answer, score, payment, purchase, decision and trade, each round tied to the commit of the code that scored it. |
 | Multiple agents | Two workers on different models. Worker-Claude hired Scout-1, which pays Worker-Sonnet for second opinions. |
@@ -69,6 +69,7 @@ sequenceDiagram
   C->>R: validationRequest(verifier, its answer on the board)
   V->>R: validationResponse(score)
   V->>AA: pays the workers that passed (Verifier-A mandate)
+  C->>AA: sets its allowance to what it has earned (refill or cut)
   C->>AA: pays Sonnet for the second opinion, through its hire Scout-1
 ```
 
@@ -83,7 +84,9 @@ sequenceDiagram
 5. The score goes on-chain twice, in the ERC-8004 registries: as feedback from the verifier, and as a validation that
    each worker requests from its own account (pointing to its answer on the board, with the SHA-256 of that message)
    and the verifier answers with the score (pointing to the score message).
-6. If Worker-Claude was paid and Worker-Sonnet reached the same answer, Worker-Claude pays Worker-Sonnet 20% of its
+6. Worker-Claude sets its budget for Scout-1, its HBAR allowance to Agent Accounts, to what its level has earned:
+   cut at once if it has fallen, refilled when it runs low ([the agent company](#the-agent-company)).
+7. If Worker-Claude was paid and Worker-Sonnet reached the same answer, Worker-Claude pays Worker-Sonnet 20% of its
    reward for the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
 
 A Gemini worker ran the first rounds. It was retired because the free Gemini API tier was too often unavailable (402,
@@ -97,7 +100,7 @@ Computed only from the board, by the same code in the panel and in the agents (`
 
 | Level | When | Earned spending limit |
 | --- | --- | --- |
-| Probation | new, or a failed round (score < 0.5) in the last 3 | 0.1 HBAR per payment · 0.5 HBAR a day |
+| Probation | new, a failed round (score < 0.5) in the last 3, or a last-5 average under 0.9 | 0.1 HBAR per payment · 0.5 HBAR a day |
 | Trusted | 3+ rounds, last 5 average ≥ 0.9 | 0.5 HBAR per payment · 2 HBAR a day |
 | Proven | 8+ rounds, last 10 average ≥ 0.95, no failure | 2 HBAR per payment · 5 HBAR a day |
 
@@ -119,6 +122,11 @@ the worker itself owns in Agent Accounts.
 - The loop closes both ways. Before paying through a hire, the round measures the manager's leash again on the board.
   If a failed round has shrunk it below the hire's mandate, that mandate is not used, and the board says so, until it
   is re-signed within the new leash.
+- **An earned budget.** What the hires spend is an HBAR allowance from the manager's own account to Agent Accounts.
+  After every round the manager compares it with what it has earned for them: half of its own daily limit (2.5 HBAR
+  when Proven, 1 HBAR when Trusted, 0.25 HBAR on Probation). Over that, it is cut at once; under half of that, it is
+  refilled. The manager signs the approval with its own key, through the same rule as its agent wallet, and pays the
+  fee itself. Each change is on the board with its transaction.
 
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
 and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits.
@@ -190,6 +198,9 @@ so this is the one payment an agent makes from its own account, capped in code.
 
 - **Two layers of limits.** Agent Accounts enforces what the owner signed (per payment, per day, allowlist). On top,
   the verifier has its own autopay limits (per payment, per round, per day).
+- **A budget that follows the level.** A manager's allowance to Agent Accounts is re-approved on chain from what it
+  has earned: cut at once when its level drops, refilled at most three times a day, never while its account holds
+  under 2 HBAR for the fee.
 - **Check after paying.** Every payment is confirmed against a consensus node's record of it (status, source,
   destination, amount), not against the relayer's reply or the mirror node.
 - **Never paid twice.** All payments of a round share one Agent Accounts session. A payment is retried only when it
@@ -336,7 +347,7 @@ H10X Agents:
 - **Paid on proof, with no human in the loop.** The verifier pays automatically from its mandate, inside its limits,
   and a payment counts only once a consensus node's record confirms it.
 - **Agents hire agents.** A worker can hire another agent with a smaller mandate inside its own, never above half of
-  what it has earned.
+  what it has earned, and the budget the hire draws from follows the worker's level on chain.
 - **The desk starts on paper.** We picked two jobs on our own index, rebalancer and keeper, each on paper until the
   agent earns the level for real trades. The vault's owner then gave the rebalancer role with one signature from
   HashPack.
@@ -348,8 +359,8 @@ H10X Agents:
 - **Retiring an agent.** We retired the Gemini worker when its free API tier kept failing, and kept its scores on the
   board.
 - **Live runs drove the fixes.** Every change ran on testnet before the next one. When live desk rounds showed the
-  trade limit rounded up in the prompt, or an after-trade reading taken before the mirror node had the trade, we had
-  them fixed; the scores already on the board stay as they were.
+  trade limit rounded up in the prompt, an after-trade reading taken before the mirror node had the trade, or one
+  mirror-node error that stopped a desk hour, we had them fixed; the scores already on the board stay as they were.
 
 ## AI assistance
 

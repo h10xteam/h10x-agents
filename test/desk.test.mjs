@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { arrayAt, evmOf, idOfEvm, int24, v2Path, words } from "../agents/lib/abi.mjs";
 import { encodeMessage } from "../agents/lib/board.mjs";
-import { bySymbol, deskSummary, keeperRows, largestGoodSize, quoteRebalance, readDesk, rebalancePairs, v1Out } from "../agents/lib/desk.mjs";
+import { bySymbol, deskSummary, keeperRows, largestGoodSize, mirrorCaller, quoteRebalance, readDesk, rebalancePairs, v1Out } from "../agents/lib/desk.mjs";
 import { DESK_SYSTEM, deskPrompt } from "../agents/lib/desk-prompt.mjs";
 import { bestKeeper, normaliseDecision, scoreKeeper, scoreRebalance } from "../agents/lib/desk-score.mjs";
 import { deskRound, say } from "../agents/tools/desk.mjs";
@@ -31,6 +31,34 @@ test("abi helpers: ids, signed ticks, arrays, V2 paths", () => {
 test("V1 swap formula (0.3% fee)", () => {
   assert.equal(v1Out(1000n, 1_000_000n, 1_000_000n), 996n);
   assert.equal(v1Out(0n, 5n, 5n), 0n);
+});
+
+test("mirrorCaller tries again on 429, 5xx and timeouts, and fails at once on a revert", async () => {
+  const reply = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const steps = (...list) => {
+    const calls = [];
+    const f = async (_url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      const s = list[Math.min(calls.length - 1, list.length - 1)];
+      if (s instanceof Error) throw s;
+      return s;
+    };
+    f.calls = calls;
+    return f;
+  };
+  const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  const flaky = steps(reply(503), timeout, reply(429), reply(200, { result: "0x01" }));
+  assert.equal(await mirrorCaller("https://mirror.test", flaky, { delayMs: 0 })("0xabc", "cd6ef2b0"), "0x01");
+  assert.equal(flaky.calls.length, 4);
+  assert.equal(flaky.calls[0].data, "0xcd6ef2b0");
+  const revert = steps(reply(400, { _status: { messages: [{ message: "CONTRACT_REVERT_EXECUTED" }] } }));
+  await assert.rejects(mirrorCaller("https://mirror.test", revert, { delayMs: 0 })("0xabc", "0x00"), /failed: HTTP 400 .*CONTRACT_REVERT_EXECUTED/);
+  assert.equal(revert.calls.length, 1);
+  const down = steps(reply(502));
+  await assert.rejects(mirrorCaller("https://mirror.test", down, { retries: 2, delayMs: 0 })("0xabc", "0x00"), /after 3 tries: HTTP 502/);
+  assert.equal(down.calls.length, 3);
+  const cut = steps(timeout);
+  await assert.rejects(mirrorCaller("https://mirror.test", cut, { retries: 1, delayMs: 0 })("0xabc", "0x00"), /after 2 tries: timed out/);
 });
 
 test("readDesk on the chain's answers of 4 Dec 2026: NAV, premium, weights, distance to target", async () => {

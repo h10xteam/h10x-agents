@@ -31,23 +31,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const r2 = (x) => Math.round(x * 100) / 100;
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 
-// eth_call through the mirror node (the public testnet mirror rate-limits bursts: back off on 429).
-export function mirrorCaller(mirror, fetchImpl = globalThis.fetch, { retries = 3, delayMs = 1_500 } = {}) {
-  return async (to, data) => {
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetchImpl(`${mirror}/api/v1/contracts/call`, {
+// eth_call through the mirror node. The public testnet mirror rate-limits bursts (429), and now and then
+// answers 5xx or times out: back off and try again. Any other 4xx is a real answer (a revert, a bad
+// request), so it fails at once.
+export const transientStatus = (status) => status === 429 || status >= 500;
+
+export function mirrorCaller(mirror, fetchImpl = globalThis.fetch, { retries = 4, delayMs = 1_500 } = {}) {
+  const once = async (to, data) => {
+    let res;
+    try {
+      res = await fetchImpl(`${mirror}/api/v1/contracts/call`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ to, data: data.startsWith("0x") ? data : `0x${data}`, block: "latest", estimate: false }),
         signal: AbortSignal.timeout(20_000),
       });
-      if (res.ok) return (await res.json()).result ?? "0x";
-      if (res.status === 429 && attempt < retries) {
+      if (res.ok) return { result: (await res.json()).result ?? "0x" };
+    } catch (e) {
+      // a timeout, a dropped connection or a cut-off body: worth another try
+      return { retry: e?.name === "TimeoutError" ? "timed out" : (e?.message ?? String(e)) };
+    }
+    const text = await res.text().catch(() => "");
+    const why = `HTTP ${res.status} ${text.slice(0, 160)}`.trim();
+    return transientStatus(res.status) ? { retry: why } : { fail: why };
+  };
+  return async (to, data) => {
+    for (let attempt = 0; ; attempt++) {
+      const r = await once(to, data);
+      if ("result" in r) return r.result;
+      if (r.retry && attempt < retries) {
         await sleep(delayMs * (attempt + 1));
         continue;
       }
-      const text = await res.text().catch(() => "");
-      throw new Error(`contracts/call to ${to} failed: HTTP ${res.status} ${text.slice(0, 160)}`);
+      throw new Error(`contracts/call to ${to} failed${attempt ? ` after ${attempt + 1} tries` : ""}: ${r.retry ?? r.fail}`);
     }
   };
 }
