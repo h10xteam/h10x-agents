@@ -258,29 +258,40 @@ export async function deskRound({
       let model = w.model;
       let usage = null;
       let error = null;
+      let stop = null;
+      let retried = false;
       try {
-        const done = await runWorkerImpl("anthropic", {
-          key,
-          model: w.model,
-          system: DESK_SYSTEM,
-          prompt,
-          tool: null,
-          fetchImpl,
-        });
+        const ask = (p) => runWorkerImpl("anthropic", { key, model: w.model, system: DESK_SYSTEM, prompt: p, tool: null, fetchImpl });
+        const add = (u) => (u ? { input: (usage?.input ?? 0) + (u.input ?? 0), output: (usage?.output ?? 0) + (u.output ?? 0) } : usage);
+        let done = await ask(prompt);
         model = done.model ?? model;
-        usage = done.usage;
-        const json = extractJson(done.text);
+        usage = add(done.usage);
+        stop = done.stopReason ?? null;
+        let json = extractJson(done.text, { want: ["rebalance", "keeper"] });
+        if (!json) {
+          // One more chance, as a careful desk would ask: the same brief, and only the JSON this time.
+          out(`  ✗ its reply could not be read${stop ? ` (stop: ${stop})` : ""}: ${preview(String(done.text ?? "").replace(/\s+/g, " "), 200)}`);
+          retried = stop ?? true; // on the board: why it was asked again (e.g. "max_tokens")
+          done = await ask(`${prompt}\n\nYour previous reply could not be read: it had no complete JSON object. Reply now with only the JSON object, with no explanation before or after it.`);
+          usage = add(done.usage);
+          stop = done.stopReason ?? stop;
+          json = extractJson(done.text, { want: ["rebalance", "keeper"] });
+        }
         if (!json) error = "no JSON in the reply";
         dec = normaliseDecision(json);
       } catch (e) {
         error = preview(e?.message ?? String(e), 160);
       }
       const ms = now() - started;
-      out(`  rebalance: ${say(dec.rebalance)} · keeper: ${say(dec.keeper)}${error ? ` · ✗ ${error}` : ""}`);
+      out(`  rebalance: ${say(dec.rebalance)} · keeper: ${say(dec.keeper)}${retried ? " · after one retry" : ""}${error ? ` · ✗ ${error}` : ""}`);
       await post(
         client,
         config.board,
-        { type: "decision", desk: id, agent: w.name, model, rebalance: compact(dec.rebalance), keeper: compact(dec.keeper), ms, tokens: usage ? usage.input + usage.output : null, ...(error ? { error } : {}) },
+        {
+          type: "decision", desk: id, agent: w.name, model, rebalance: compact(dec.rebalance), keeper: compact(dec.keeper), ms,
+          tokens: usage ? usage.input + usage.output : null, ...(usage ? { outTokens: usage.output } : {}),
+          ...(stop && stop !== "end_turn" ? { stop } : {}), ...(retried ? { retried } : {}), ...(error ? { error } : {}),
+        },
         out,
       );
       decided.push({ w, lv, dec, paidBrief });

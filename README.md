@@ -261,7 +261,7 @@ signer). Secrets are read from `$CREDENTIALS_DIRECTORY` (files `hedera-key`, `an
 
 ```
 npm install --ignore-scripts
-npm test                                            # 99 tests, no network
+npm test                                            # 100 tests, no network
 node agents/tools/probe.mjs                         # read-only: tools, agent keys, mandates, limits
 node agents/tools/board.mjs read 0.0.11716719       # the board, from the mirror node
 node agents/tools/round.mjs --no-pay                # task → work → scores (needs the keys)
@@ -385,8 +385,10 @@ H10X Agents:
 - **Retiring an agent.** We retired the Gemini worker when its free API tier kept failing, and kept its scores on the
   board.
 - **Live runs drove the fixes.** Every change ran on testnet before the next one. When live desk rounds showed the
-  trade limit rounded up in the prompt, an after-trade reading taken before the mirror node had the trade, or one
-  mirror-node error that stopped a desk hour, we had them fixed; the scores already on the board stay as they were.
+  trade limit rounded up in the prompt, an after-trade reading taken before the mirror node had the trade, one
+  mirror-node error that stopped a desk hour, or desk replies cut off at the model's length limit (four hours
+  without a usable decision from Worker-Claude, which sent its rebalancer job back to Probation), we had them fixed; the scores already on the board stay as they
+  were.
 
 ## AI assistance
 

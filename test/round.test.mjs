@@ -39,6 +39,11 @@ test("extractJson finds the first JSON object, also inside prose or a code fence
   assert.deepEqual(extractJson('Here:\n```json\n{"hbar":"1","tokens":[{"x":"}"}]}\n```'), { hbar: "1", tokens: [{ x: "}" }] });
   assert.deepEqual(extractJson('{bad} then {"a":1}'), { a: 1 });
   assert.equal(extractJson("no json"), null);
+  // with `want`: a reply cut off mid-object is not read from a complete inner piece
+  const cut = '{"rebalance":{"action":"trade","sell":"a"},"keeper":{"action":"ho';
+  assert.deepEqual(extractJson(cut), { action: "trade", sell: "a" }, "without want, the first complete object");
+  assert.equal(extractJson(cut, { want: ["rebalance", "keeper"] }), null);
+  assert.deepEqual(extractJson('note {"x":1} then {"rebalance":{"action":"hold"},"keeper":{"action":"hold"}}', { want: ["rebalance", "keeper"] }), { rebalance: { action: "hold" }, keeper: { action: "hold" } });
 });
 
 test("mirror tool: only /api/v1 paths of the configured mirror", async () => {
@@ -65,6 +70,7 @@ test("Claude loop: tool_use → tool_result → final text", async () => {
   const r = await runClaude({ key: "k", model: "claude-haiku-5-5", system: "s", prompt: "p", tool: async () => "TOOL OUT", fetchImpl });
   assert.equal(r.text, '{"hbar":"1","tokens":[]}');
   assert.deepEqual(r.usage, { input: 30, output: 12, toolCalls: 1 });
+  assert.equal(bodies[0].max_tokens, 4000);
   assert.deepEqual(bodies[1].messages.at(-1), { role: "user", content: [{ type: "tool_result", tool_use_id: "u1", content: "TOOL OUT" }] });
   assert.equal(bodies[0].tools[0].name, "mirror_get");
 });

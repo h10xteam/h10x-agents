@@ -25,8 +25,11 @@ export function mirrorTool(mirror, fetchImpl = globalThis.fetch) {
 }
 
 // The first JSON object in a model's final text (models sometimes wrap it in prose or a code fence).
-export function extractJson(text) {
+// The first JSON object in a reply, also inside prose or a code fence. With `want`, only an object that has one of
+// those keys: a reply cut off mid-object must not be read from a complete inner piece of it.
+export function extractJson(text, { want } = {}) {
   const s = String(text ?? "");
+  const fits = (o) => !want || (o && typeof o === "object" && !Array.isArray(o) && want.some((k) => k in o));
   for (let start = s.indexOf("{"); start >= 0; start = s.indexOf("{", start + 1)) {
     let depth = 0;
     let inString = false;
@@ -39,10 +42,12 @@ export function extractJson(text) {
       else if (c === "{") depth++;
       else if (c === "}" && --depth === 0) {
         try {
-          return JSON.parse(s.slice(start, i + 1));
+          const o = JSON.parse(s.slice(start, i + 1));
+          if (fits(o)) return o;
         } catch {
-          break;
+          // not JSON: try the next opening brace
         }
+        break;
       }
     }
   }
@@ -74,7 +79,10 @@ async function postJson(fetchImpl, url, headers, body, who, delays = RETRY_DELAY
   }
 }
 
-export async function runClaude({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch, retryDelays = RETRY_DELAYS_MS }) {
+// Replies get room to finish: a reply that hits max_tokens is cut off, and a cut-off decision has no JSON to read.
+export const MAX_TOKENS = 4_000;
+
+export async function runClaude({ key, model, system, prompt, tool, fetchImpl = globalThis.fetch, retryDelays = RETRY_DELAYS_MS, maxTokens = MAX_TOKENS }) {
   const messages = [{ role: "user", content: prompt }];
   const usage = { input: 0, output: 0, toolCalls: 0 };
   for (let turn = 0; turn <= MAX_TOOL_CALLS; turn++) {
@@ -82,7 +90,7 @@ export async function runClaude({ key, model, system, prompt, tool, fetchImpl = 
       fetchImpl,
       "https://api.anthropic.com/v1/messages",
       { "x-api-key": key, "anthropic-version": "2023-06-01" },
-      { model, max_tokens: 1_500, system, messages, ...(tool ? { tools: [{ name: TOOL.name, description: TOOL.description, input_schema: TOOL.schema }] } : {}) },
+      { model, max_tokens: maxTokens, system, messages, ...(tool ? { tools: [{ name: TOOL.name, description: TOOL.description, input_schema: TOOL.schema }] } : {}) },
       "Anthropic",
       retryDelays,
     );
@@ -92,7 +100,7 @@ export async function runClaude({ key, model, system, prompt, tool, fetchImpl = 
     const calls = (r.content ?? []).filter((b) => b.type === "tool_use");
     if (!calls.length || !tool) {
       const text = (r.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-      return { text, usage, model: r.model ?? model };
+      return { text, usage, model: r.model ?? model, stopReason: r.stop_reason ?? null };
     }
     const results = [];
     for (const c of calls) {

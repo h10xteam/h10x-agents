@@ -256,3 +256,51 @@ test("a desk round: the desk, each agent's decisions and their scores go on the 
   assert.ok(lines.some((l) => /Worker-Claude: rebalance/.test(l)));
   assert.equal(say({ action: "trade", sell: "a", buy: "b", value: 9.6 }), "a → b, 10 tWHBAR");
 });
+
+test("a reply cut off at max_tokens is not read from a piece of it: the desk asks once more, and says so on the board", async () => {
+  const good = { rebalance: { action: "trade", sell: "tWHBAR", buy: "tBONZO", value: 270, maxSlippageBps: 50, why: "one hop" }, keeper: { action: "hold", why: "nothing pays" } };
+  // reasoning, then the JSON cut off inside "keeper": the complete inner "rebalance" object must not be taken as the decision
+  const cut = 'Let me weigh each route first. tWHBAR is overweight...\n{"rebalance":{"action":"trade","sell":"tWHBAR","buy":"tBONZO","value":270,"maxSlippageBps":50,"why":"one hop"},"keeper":{"action":"ho';
+  const run = async (claudeReplies) => {
+    const sdk = fakeSdk();
+    const lines = [];
+    const asked = [];
+    const fetchImpl = async (url, init) => {
+      const body = JSON.parse(init.body);
+      asked.push(body);
+      assert.equal(body.max_tokens, 4000, "room for the reply to finish");
+      const r = body.model === "claude-haiku-5-5" ? claudeReplies.shift() : { text: JSON.stringify(good), stop: "end_turn" };
+      return new Response(JSON.stringify({ content: [{ type: "text", text: r.text }], usage: { input_tokens: 1800, output_tokens: r.out ?? 100 }, model: body.model, stop_reason: r.stop }));
+    };
+    const config = {
+      network: "testnet", mirror: "https://mirror.test", operator: "0.0.11696126", board: "0.0.777",
+      workers: [
+        { name: "Worker-Claude", provider: "anthropic", model: "claude-haiku-5-5", payout: "0.0.9001" },
+        { name: "Worker-Sonnet", provider: "anthropic", model: "claude-sonnet-5-5", payout: "0.0.9002" },
+      ],
+      desk: DESK,
+    };
+    await deskRound({
+      config, out: (l) => lines.push(l), env: creds(), home: fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-")), sdk, fetchImpl,
+      now: () => 1_796_282_400_000, readBoardImpl: async () => [],
+      readDeskImpl: ({ now }) => readDesk({ mirror: config.mirror, desk: DESK, call: chainCall(), now }), code: "b".repeat(40),
+    });
+    const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
+    return { claude: posted.find((p) => p.type === "decision" && p.agent === "Worker-Claude"), asked: asked.filter((b) => b.model === "claude-haiku-5-5"), text: lines.join("\n") };
+  };
+
+  // cut off, then a clean JSON reply: the second one is the decision, and the board shows the retry and why
+  const fixed = await run([{ text: cut, stop: "max_tokens", out: 4000 }, { text: JSON.stringify(good), stop: "end_turn", out: 120 }]);
+  assert.equal(fixed.asked.length, 2);
+  assert.match(fixed.asked[1].messages[0].content, /could not be read[\s\S]*only the JSON object/);
+  assert.deepEqual([fixed.claude.rebalance.action, fixed.claude.keeper.action, fixed.claude.retried, fixed.claude.outTokens, fixed.claude.error], ["trade", "hold", "max_tokens", 4120, undefined]);
+  assert.equal(fixed.claude.stop, undefined, "the reply it decided on finished normally");
+  assert.match(fixed.text, /its reply could not be read \(stop: max_tokens\): Let me weigh/);
+  assert.match(fixed.text, /after one retry/);
+  // cut off twice: no decision, and the board says why
+  const twice = await run([{ text: cut, stop: "max_tokens", out: 4000 }, { text: cut, stop: "max_tokens", out: 4000 }]);
+  assert.deepEqual([twice.claude.rebalance.action, twice.claude.error, twice.claude.stop, twice.claude.retried], ["invalid", "no JSON in the reply", "max_tokens", "max_tokens"]);
+  // a clean first reply: one call, nothing extra on the board
+  const clean = await run([{ text: "Decision:\n" + JSON.stringify(good), stop: "end_turn", out: 150 }]);
+  assert.deepEqual([clean.asked.length, clean.claude.retried, clean.claude.stop, clean.claude.outTokens], [1, undefined, undefined, 150]);
+});
