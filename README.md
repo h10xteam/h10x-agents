@@ -149,6 +149,9 @@ and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half o
 expiry for real: the network set the budget to 0 at the scheduled time, with no one signing then
 ([schedule](https://hashscan.io/testnet/schedule/0.0.11758086)). The next round, which Worker-Claude passed, refilled
 it to 2.5 HBAR and scheduled its next deadline 6 hours ahead ([schedule](https://hashscan.io/testnet/schedule/0.0.11758532)).
+Three passed rounds later, with under 3 hours left, the deadline moved forward: a new schedule 6 hours ahead
+([schedule](https://hashscan.io/testnet/schedule/0.0.11760783)) replaced it, and the board deleted the old one
+([transaction](https://hashscan.io/testnet/transaction/1796552724.656908104)).
 
 ## The desk: agents that trade the index
 
