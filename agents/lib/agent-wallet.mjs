@@ -59,8 +59,11 @@ export function budgetPlan({ remaining, cap, refillsToday = 0, maxRefills = 3, p
 export function expiryPlan({ now, pending, passed, budget, hours = 6, renewUnderHours = 3 }) {
   const live = pending && pending.expiresAt > now ? pending : null;
   const inHours = live ? Math.round(((live.expiresAt - now) / 3_600_000) * 10) / 10 : null;
-  if (!passed) return { action: "keep", live, why: live ? `not renewed in a round it did not pass: it closes in ${inHours} h` : "not renewed in a round it did not pass" };
   if (BigInt(budget) <= 0n) return { action: "keep", live, why: "no budget left to close" };
+  // Every budget carries a deadline. A budget left without one (its schedule could not be created, say) gets one even
+  // in a round the manager did not pass: that is not a renewal, and closing sooner is the safe side.
+  if (!passed && !live) return { action: "schedule", expiresAt: now + hours * 3_600_000, replaces: null, why: "a budget without a deadline gets one" };
+  if (!passed) return { action: "keep", live, why: `not renewed in a round it did not pass: it closes in ${inHours} h` };
   if (live && live.expiresAt - now > renewUnderHours * 3_600_000) return { action: "keep", live, why: `it closes on its own in ${inHours} h` };
   return { action: live ? "renew" : "schedule", expiresAt: now + hours * 3_600_000, replaces: live?.scheduleId ?? null };
 }

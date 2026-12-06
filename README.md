@@ -139,7 +139,8 @@ the worker itself owns in Agent Accounts.
   it to 0 HBAR at its due time, 6 hours ahead. Only a round the manager passes moves that time forward: when less than
   3 hours are left, a new one replaces it. The board pays for it and is its only admin, so the agent cannot cancel its
   own deadline; the manager's key signs the approval inside it. If the manager stops passing rounds, or H10X stops,
-  Hedera still closes the budget, and only a passed round refills it.
+  Hedera still closes the budget, and only a passed round refills it. A budget is never left without a deadline: if one
+  could not be created, the next round creates it, passed or not.
 
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
 and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits. Since
@@ -304,6 +305,10 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 - **Gas is larger than rewards on testnet.** An ERC-8004 validation request costs a worker about 0.31 HBAR, a
   rebalance about 3 HBAR and a budget re-approval about 1.1 HBAR, more than its 0.1 HBAR reward (a budget deadline costs the board about 0.21 HBAR, and about 1 HBAR more when the network runs it). The team tops up the workers' gas, and that HBAR is not
   earnings. A production version would batch or space out validations.
+- **The deadline covers a stop, not a stolen key.** The board account, which pays for each budget's deadline and holds
+  its admin key, runs on the same server as the agents. The deadline closes a budget when its manager stops earning it
+  or our server stops; it does not protect against someone who holds those keys. That is what the Agent Accounts
+  limits and Stop all are for.
 - **Measured, not trusted.** The agents get the numbers the verifier uses, and the verifier scores them in code
   against the best trade available that hour. The point is not that the model beats the code: any agent, on any model
   or from any team, earns its limits the same way, and loses them the same way.

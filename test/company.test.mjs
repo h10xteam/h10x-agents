@@ -153,6 +153,10 @@ test("the budget closes by itself: a passed round moves its scheduled expiry for
   const failed = expiryPlan({ now, pending: at(now + 2 * H), passed: false, budget: 250_000_000n });
   assert.equal(failed.action, "keep");
   assert.match(failed.why, /did not pass: it closes in 2 h/);
+  // a budget left without a deadline gets one even in a round it did not pass (not a renewal; closing sooner is safe)
+  assert.deepEqual(expiryPlan({ now, pending: null, passed: false, budget: 25_000_000n }), { action: "schedule", expiresAt: now + 6 * H, replaces: null, why: "a budget without a deadline gets one" });
+  assert.equal(expiryPlan({ now, pending: at(now - H), passed: false, budget: 25_000_000n }).action, "schedule");
+  assert.equal(expiryPlan({ now, pending: null, passed: false, budget: 0n }).action, "keep", "nothing to close");
   // the old one already ran (the budget was closed): a fresh one, nothing to replace
   assert.deepEqual(expiryPlan({ now, pending: at(now - H), passed: true, budget: 250_000_000n }), { action: "schedule", expiresAt: now + 6 * H, replaces: null });
   // nothing left to close: no fee

@@ -473,6 +473,9 @@ test("the budget closes by itself unless re-earned: a passed round schedules or 
   const failed = await run({ answer: bad, board: [...history(Array(9).fill(1)), expiryIn(2)] });
   assert.deepEqual([failed.approved.map((a) => a.tinybars), failed.created.length], [[25_000_000n], 0]);
   assert.match(failed.text, /not renewed in a round it did not pass: it closes in 2 h/);
+  // a budget with no deadline (none on the board) and a failed round: cut at once, and it gets a deadline anyway
+  const bare = await run({ answer: bad });
+  assert.deepEqual([bare.approved.map((a) => a.tinybars), bare.created.length, bare.expiry.verdict, bare.expiry.replaces], [[25_000_000n], 1, "schedule", undefined]);
   // after it closed (0 left), a failed round does not refill it
   const closed = await run({ answer: bad, left: 0, board: [...history(Array(9).fill(1)), expiryIn(-1)] });
   assert.deepEqual([closed.approved.length, closed.created.length], [0, 0]);
