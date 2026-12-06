@@ -104,7 +104,83 @@ export async function hederaClient({ operator, keyText, sdk }) {
         ),
       };
     },
+    // A budget that closes by itself: a scheduled approval of 0 HBAR from a manager's account to a spender, which the
+    // network runs at expiresAt (HIP-423, wait for expiry). This account (the board) pays and holds the admin key, so
+    // the agent cannot cancel its own expiry, and it still runs if the agent has no HBAR left. The manager's key signs
+    // the inner approval when the schedule is created.
+    async scheduleAllowanceExpiry({ owner, ownerKeyDer, spender, expiresAt, memo, maxFeeTinybars = 500_000_000 }) {
+      const ownerKey = sdk.PrivateKey.fromStringDer(ownerKeyDer);
+      const inner = new sdk.AccountAllowanceApproveTransaction().approveHbarAllowance(
+        sdk.AccountId.fromString(owner),
+        sdk.AccountId.fromString(spender),
+        sdk.Hbar.fromTinybars(0),
+      );
+      const tx = new sdk.ScheduleCreateTransaction()
+        .setScheduledTransaction(inner)
+        .setPayerAccountId(sdk.AccountId.fromString(operator))
+        .setAdminKey(key.publicKey)
+        .setExpirationTime(sdk.Timestamp.fromDate(new Date(expiresAt)))
+        .setWaitForExpiry(true)
+        .setScheduleMemo(String(memo ?? "").slice(0, 100))
+        .setMaxTransactionFee(sdk.Hbar.fromTinybars(String(maxFeeTinybars)))
+        .freezeWith(client);
+      await tx.sign(ownerKey);
+      const resp = await tx.execute(client);
+      const receipt = await resp.getReceipt(client);
+      const scheduleId = receipt.scheduleId.toString();
+      // Both signatures the approval needs must be on the schedule: the manager's (owner) and the board's (payer).
+      const signed = { manager: false, board: false };
+      try {
+        const info = await new sdk.ScheduleInfoQuery().setScheduleId(receipt.scheduleId).execute(client);
+        const keys = info.signers?.toArray?.() ?? [];
+        const has = (pub) => keys.some((k) => k?.toStringRaw?.() === pub.toStringRaw());
+        signed.manager = has(ownerKey.publicKey);
+        signed.board = has(key.publicKey);
+        if (!signed.manager) {
+          const s = await new sdk.ScheduleSignTransaction().setScheduleId(receipt.scheduleId).freezeWith(client);
+          await s.sign(ownerKey);
+          await (await s.execute(client)).getReceipt(client);
+          signed.manager = true;
+        }
+      } catch (e) {
+        signed.error = String(e?.message ?? e).slice(0, 160);
+      }
+      return {
+        scheduleId,
+        txId: resp.transactionId.toString(),
+        scheduledTxId: receipt.scheduledTransactionId?.toString() ?? null,
+        status: receipt.status?.toString() ?? "SUCCESS",
+        signed,
+      };
+    },
+    // Deletes a schedule this account is the admin of. One that already ran or was already deleted counts as gone.
+    async deleteSchedule(scheduleId) {
+      try {
+        const resp = await new sdk.ScheduleDeleteTransaction().setScheduleId(sdk.ScheduleId.fromString(scheduleId)).execute(client);
+        const receipt = await resp.getReceipt(client);
+        return { gone: true, status: receipt.status?.toString() ?? "SUCCESS", txId: resp.transactionId.toString() };
+      } catch (e) {
+        const why = String(e?.status ?? e?.message ?? e);
+        const code = /SCHEDULE_ALREADY_EXECUTED|SCHEDULE_ALREADY_DELETED|INVALID_SCHEDULE_ID/.exec(why)?.[0];
+        if (code) return { gone: true, status: code, txId: null };
+        throw e;
+      }
+    },
     close: () => client.close(),
+  };
+}
+
+// A schedule as the mirror node reports it: when it expires, and whether the network ran it or it was deleted.
+export async function scheduleState(mirror, scheduleId, fetchImpl = globalThis.fetch) {
+  const res = await fetchImpl(`${mirror}/api/v1/schedules/${scheduleId}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Mirror node: HTTP ${res.status} for schedule ${scheduleId}`);
+  const s = await res.json();
+  return {
+    expiresAt: s.expiration_time ?? null,
+    executedAt: s.executed_timestamp ?? null,
+    deleted: !!s.deleted,
+    waitForExpiry: !!s.wait_for_expiry,
+    signatures: (s.signatures ?? []).length,
   };
 }
 

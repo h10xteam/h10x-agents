@@ -6,7 +6,8 @@
 //   4. workers that passed are paid from the verifier's Agent Accounts mandate (you confirm each payment), and each
 //      payment is then checked against a consensus node's record of it, not taken on the relayer's word
 //   5. the agent company: with --auto, the manager sets its allowance to Agent Accounts (what its hires draw from) to
-//      what it has earned; then it pays the worker that confirmed its answer, through its hire
+//      what it has earned, and in a round it passed moves that budget's scheduled expiry forward (the network closes
+//      the budget by itself if it is not re-earned); then it pays the worker that confirmed its answer, through its hire
 //
 //   hagente correr agents/tools/round.mjs            asks before each payment
 //   hagente correr agents/tools/round.mjs --auto     pays by itself, within the autopay limits of the config
@@ -19,7 +20,7 @@ import readline from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatHbar, openAgentAccounts, parseHbar } from "../lib/agent-accounts.mjs";
 import { autopayLimits, recordAutopay, spentToday, utcDay } from "../lib/autopay.mjs";
-import { DIAMOND_ID, budgetApproval, budgetPlan, companyCap, decideHederaTx } from "../lib/agent-wallet.mjs";
+import { DIAMOND_ID, budgetApproval, budgetPlan, companyCap, decideHederaTx, expiryPlan, lastExpiry } from "../lib/agent-wallet.mjs";
 import { encodeMessage, readBoard } from "../lib/board.mjs";
 import {
   REPUTATION_REGISTRY,
@@ -78,6 +79,7 @@ export async function round({
   code = codeVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")),
   runWorkerImpl = runWorker,
   approveImpl = approveHbarAllowance,
+  expiryImpl = null,
 } = {}) {
   if (!config.board) throw new Error("Create the board first (board.mjs init)");
   const team = loadTeam(config, home);
@@ -380,7 +382,9 @@ export async function round({
         const left = await hbarAllowance(config.mirror, mw.payout, DIAMOND_ID, fetchImpl);
         const today = utcDay(now());
         const refillsToday = leash.company.filter((c) => c.action === "budget" && c.verdict === "refill" && dayOf(c.at) === today).length;
-        const plan = budgetPlan({ remaining: left, cap, refillsToday, maxRefills: Number(bud.maxRefillsPerDay ?? 3) });
+        const passedNow = !!mr?.passed;
+        const plan = budgetPlan({ remaining: left, cap, refillsToday, maxRefills: Number(bud.maxRefillsPerDay ?? 3), passed: bud.expiry ? passedNow : true });
+        let budgetAfter = left;
         out(`  ${formatHbar(left)} left for its hires · ${cap.level}: it has earned ${formatHbar(plan.target)} a day for them`);
         if (plan.action === "keep") {
           out(`  kept as it is${plan.why ? ` (${plan.why})` : ""}`);
@@ -394,6 +398,7 @@ export async function round({
             out(`  ✗ ${bud.manager} holds ${formatHbar(balance)}, under ${formatHbar(floor)}: no fee spent on it this round`);
           } else {
             const tx = await approveImpl({ sdk: client.sdk, accountId: mw.payout, keyDer: readKey(mw.keyFile), spender: DIAMOND_ID, tinybars: plan.target });
+            budgetAfter = plan.target;
             out(`  ✓ ${plan.action === "cut" ? "cut" : "refilled"} to ${formatHbar(plan.target)}, signed with its own key · ${tx.status} · ${tx.txId}`);
             await post(
               client,
@@ -405,6 +410,50 @@ export async function round({
               },
               out,
             );
+          }
+        }
+
+        // The budget's expiry: a scheduled zero the network runs by itself unless a passed round moves it forward.
+        // The board pays for it and holds its admin key; the manager's key signs the approval inside it.
+        const ex = bud.expiry;
+        if (ex && ex.enabled !== false) {
+          try {
+            const sched = expiryImpl ?? { create: (a) => client.scheduleAllowanceExpiry(a), remove: (id) => client.deleteSchedule(id) };
+            const xp = expiryPlan({
+              now: now(), pending: lastExpiry(leash.company), passed: passedNow, budget: budgetAfter,
+              hours: Number(ex.hours ?? 6), renewUnderHours: Number(ex.renewUnderHours ?? 3),
+            });
+            if (xp.action === "keep") {
+              out(`  expiry: ${xp.why}`);
+            } else {
+              const expiresSec = Math.floor(xp.expiresAt / 1000);
+              const s = await sched.create({ owner: mw.payout, ownerKeyDer: readKey(mw.keyFile), spender: DIAMOND_ID, expiresAt: expiresSec * 1000, memo: `H10X: ${bud.manager}'s budget for ${bud.for ?? "its hires"} closes unless re-earned` });
+              const at = new Date(expiresSec * 1000).toISOString().slice(0, 16).replace("T", " ");
+              out(`  ✓ ${xp.action === "renew" ? "re-earned: it now closes" : "it closes on its own"} at ${at} UTC unless re-earned · schedule ${s.scheduleId} · ${s.status}`);
+              if (s.signed && (!s.signed.manager || s.signed.error)) out(`  ✗ the schedule may lack ${bud.manager}'s signature: ${preview(s.signed.error ?? "not on it", 120)}`);
+              let deleted = null;
+              if (xp.replaces) {
+                try {
+                  deleted = (await sched.remove(xp.replaces)).status;
+                  out(`  old expiry ${xp.replaces} deleted (${deleted})`);
+                } catch (e) {
+                  out(`  ✗ old expiry ${xp.replaces} not deleted (${preview(e?.message ?? String(e), 120)}): it closes the budget earlier, the safe side`);
+                }
+              }
+              await post(
+                client,
+                config.board,
+                {
+                  type: "company", manager: bud.manager, action: "expiry", verdict: xp.action, agent: bud.for ?? null, task: task.id,
+                  scheduleId: s.scheduleId, expiresAt: String(expiresSec), hours: Number(ex.hours ?? 6), txId: s.txId,
+                  ...(xp.replaces ? { replaces: xp.replaces, deleted } : {}),
+                  ...(s.status === "SUCCESS" ? { confirmed: { by: "consensus node receipt", status: s.status } } : {}),
+                },
+                out,
+              );
+            }
+          } catch (e) {
+            out(`  ✗ expiry: ${preview(e?.message ?? String(e), 200)}`);
           }
         }
       } catch (e) {

@@ -48,7 +48,12 @@
       "manager": "Worker-Claude",
       "for": "Scout-1",
       "minBalanceHbar": "2",
-      "maxRefillsPerDay": 3
+      "maxRefillsPerDay": 3,
+      "expiry": {
+        "enabled": true,
+        "hours": 6,
+        "renewUnderHours": 3
+      }
     }
   },
   "desk": {

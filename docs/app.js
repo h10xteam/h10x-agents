@@ -1,6 +1,6 @@
 // H10X Agents panel: everything shown here is read from the board topic on the Hedera testnet mirror node.
-import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=32";
-import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=32";
+import { IDENTITY_REGISTRY, evmAddressOf, onChainSummary, onChainValidation } from "./lib/erc8004.js?v=33";
+import { DESK_JOBS, LEVELS, buildState, deskLimitText, fetchBoard, hbar } from "./lib/reputation.js?v=33";
 
 const MIRROR = "https://testnet.mirrornode.hedera.com";
 const BOARD = "0.0.11716719";
@@ -160,6 +160,8 @@ function companyLine(c) {
   if (c.action === "mandate" && c.verdict === "refused") return { ok: false, html: `Refused a mandate over its leash` };
   if (c.action === "allowance") return { ok: c.verdict === "signed", html: `${c.verdict === "signed" ? "Approved" : "Refused"} an allowance to Agent Accounts` };
   if (c.action === "paused") return { ok: false, html: `Stopped paying through ${esc(c.agent)}: its mandate is above what this agent may hand out now` };
+  if (c.action === "expiry" && c.verdict === "test")
+    return { ok: true, html: `Short test of its budget's expiry: set to 0 by the network ${esc(when(c.expiresAt))}, no one signing at that time · <a href="${HASHSCAN}/schedule/${esc(c.scheduleId)}">schedule</a>` };
   if (c.action === "second-opinion") {
     const l = txLink(c.txId);
     return { ok: true, html: `Paid ${esc(c.to)} ${hb(c.tinybars)} through ${esc(c.agent)} for confirming its answer${proof}${l ? ` · <a href="${l}">tx</a>` : ""}` };
@@ -167,14 +169,23 @@ function companyLine(c) {
   return null;
 }
 
+// The budget's scheduled expiry: the network sets it to 0 at that time unless a passed round moves it forward
+function expiryNote(x, short = false) {
+  if (!x?.scheduleId || !x.expiresAt) return "";
+  const link = `<a href="${HASHSCAN}/schedule/${esc(x.scheduleId)}">schedule</a>`;
+  const due = Number(String(x.expiresAt).split(".")[0]) * 1000;
+  if (due <= Date.now()) return ` · set to close ${esc(when(x.expiresAt))} by the network (${link})`;
+  return short ? ` · closes ${esc(when(x.expiresAt))} unless re-earned (${link})` : `. It closes on its own ${esc(when(x.expiresAt))} unless re-earned in a passed round (${link})`;
+}
+
 // The manager's latest budget change at Agent Accounts, kept at the top of its company feed
-function budgetNow(c) {
+function budgetNow(c, x) {
   const l = txLink(c.txId);
   const proof = c.confirmed && !c.confirmed.problems ? " · ✓ confirmed by the network" : "";
   const from = c.before !== null && c.before !== undefined ? ` from ${hb(c.before)}` : "";
   return {
     ok: c.verdict !== "cut",
-    html: `Budget for ${esc(c.agent ?? "its hires")} at Agent Accounts: <b>${hb(c.tinybars)}</b>${c.cap?.level ? ` (${esc(c.cap.level)})` : ""}, ${c.verdict === "cut" ? "cut" : "refilled"}${from} with its own key · ${esc(when(c.at))}${proof}${l ? ` · <a href="${l}">tx</a>` : ""}`,
+    html: `Budget for ${esc(c.agent ?? "its hires")} at Agent Accounts: <b>${hb(c.tinybars)}</b>${c.cap?.level ? ` (${esc(c.cap.level)})` : ""}, ${c.verdict === "cut" ? "cut" : "refilled"}${from} with its own key · ${esc(when(c.at))}${proof}${l ? ` · <a href="${l}">tx</a>` : ""}${expiryNote(x)}`,
   };
 }
 
@@ -188,8 +199,9 @@ function creditTable(agents) {
     const passed = a.rounds.filter((r) => (typeof r.passed === "boolean" ? r.passed : r.score >= 0.9)).length;
     const failed = a.rounds.filter((r) => r.score < 0.5).length;
     const b = [...a.company].reverse().find((c) => c.action === "budget");
+    const x = [...a.company].reverse().find((c) => c.action === "expiry");
     const l = b ? txLink(b.txId) : null;
-    const budget = b ? `${hb(b.tinybars)}${b.agent ? ` <small>for ${esc(b.agent)} · ${b.verdict === "cut" ? "cut" : "refilled"} ${esc(when(b.at))}${l ? ` · <a href="${l}">tx</a>` : ""}</small>` : ""}` : "—";
+    const budget = b ? `${hb(b.tinybars)}${b.agent ? ` <small>for ${esc(b.agent)} · ${b.verdict === "cut" ? "cut" : "refilled"} ${esc(when(b.at))}${l ? ` · <a href="${l}">tx</a>` : ""}${expiryNote(x, true)}</small>` : ""}` : "—";
     return `<tr><td>${avatar(a.name, retired)} ${esc(a.name)}</td>
       <td>${retired ? `<span class="pill">Retired</span><small>record kept</small>` : levelPill(au)}</td>
       <td>${au.rounds} measured rounds<small>${passed} passed · ${failed} failed</small></td>
@@ -203,7 +215,8 @@ function agentCard(a) {
   const retired = a.status === "retired";
   const scores = a.rounds.map((r) => r.score);
   const budget = [...a.company].reverse().find((c) => c.action === "budget");
-  const company = [...(budget ? [budgetNow(budget)] : []), ...a.company.filter((c) => c.action !== "budget").map(companyLine).filter(Boolean).slice(-3).reverse()];
+  const expiry = [...a.company].reverse().find((c) => c.action === "expiry");
+  const company = [...(budget ? [budgetNow(budget, expiry)] : []), ...a.company.filter((c) => c.action !== "budget").map(companyLine).filter(Boolean).slice(-3).reverse()];
   const opinions = a.company.filter((c) => c.action === "second-opinion");
   const tile = (k, v) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`;
   const deskJob = (label, d) =>

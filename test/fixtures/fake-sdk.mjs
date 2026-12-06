@@ -125,7 +125,55 @@ export function fakeSdk() {
     approveTokenAllowance(token, owner, spender, amount) { this.fields.list.push([token, owner, spender, amount]); return this; }
     approveHbarAllowance(owner, spender, amount) { this.fields.list.push(["HBAR", owner, spender, amount]); return this; }
   }
+  // Schedules (HIP-423): what the schedule was created with, who signed it, and deletions
+  let scheduleSigners = null; // null: the keys that signed it show up; [] : none did
+  let deleteError = null;
+  class ScheduleCreateTransaction extends Tx {
+    constructor() { super("schedule"); this.fields.signedBy = []; }
+    setScheduledTransaction(t) { return this.set("inner", { kind: t.kind, ...t.fields }); }
+    setPayerAccountId(v) { return this.set("payer", v); }
+    setAdminKey(v) { return this.set("admin", v.toStringRaw()); }
+    setExpirationTime(v) { return this.set("expires", v); }
+    setWaitForExpiry(v) { return this.set("waitForExpiry", v); }
+    setScheduleMemo(v) { return this.set("memo", v); }
+    freezeWith() { this.fields.frozen = true; return this; }
+    async sign(k) { this.fields.signedBy.push(k?.worker ?? "operator"); return this; }
+    execute(client) {
+      const r = super.execute(client);
+      const n = sent.length;
+      return {
+        transactionId: r.transactionId,
+        getReceipt: async () => ({ scheduleId: { toString: () => `0.0.5550${n}` }, scheduledTransactionId: { toString: () => `0.0.11696126@1796500000.${n}?scheduled` }, status: { toString: () => "SUCCESS" } }),
+      };
+    }
+  }
+  class ScheduleInfoQuery {
+    setScheduleId(v) { this.id = v; return this; }
+    async execute() { const list = scheduleSigners ?? [key.publicKey]; return { signers: { toArray: () => list } }; }
+  }
+  class ScheduleSignTransaction extends Tx {
+    constructor() { super("schedule-sign"); this.fields.signedBy = []; }
+    setScheduleId(v) { return this.set("id", v.toString()); }
+    freezeWith() { return this; }
+    async sign(k) { this.fields.signedBy.push(k?.worker ?? "operator"); return this; }
+  }
+  class ScheduleDeleteTransaction extends Tx {
+    constructor() { super("schedule-delete"); }
+    setScheduleId(v) { return this.set("id", v); }
+    execute(client) {
+      if (deleteError) throw Object.assign(new Error(`receipt contained error status ${deleteError}`), { status: { toString: () => deleteError } });
+      return super.execute(client);
+    }
+  }
   return {
+    setScheduleSigners(list) { scheduleSigners = list; },
+    failScheduleDelete(status) { deleteError = status; },
+    ScheduleCreateTransaction,
+    ScheduleInfoQuery,
+    ScheduleSignTransaction,
+    ScheduleDeleteTransaction,
+    ScheduleId: { fromString: (s) => s },
+    Timestamp: { fromDate: (d) => d.toISOString() },
     setRecord(fn) { recordFor = fn; },
     TokenAssociateTransaction,
     AccountAllowanceApproveTransaction,

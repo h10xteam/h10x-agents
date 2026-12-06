@@ -85,7 +85,7 @@ export function buildState(messages, { boardAccount } = {}) {
       for (const k of ["provider", "model", "payout", "status", "reason"]) if (msg[k]) a[k] = msg[k];
       if (msg.erc8004?.agentId !== undefined) a.erc8004 = { agentId: String(msg.erc8004.agentId), registry: msg.erc8004.registry ?? null, txId: msg.erc8004.txId ?? null };
     } else if (msg.type === "company" && msg.manager) {
-      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null, mandate: msg.mandate ?? null, before: msg.before ?? null });
+      agent(msg.manager).company.push({ at, action: msg.action, verdict: msg.verdict ?? null, agent: msg.agent ?? null, to: msg.to ?? null, tinybars: msg.tinybars ?? null, txId: msg.txId ?? null, limits: msg.limits ?? null, cap: msg.cap ?? null, reasons: msg.reasons ?? null, keyX: keyX(msg.agentPubKey), confirmed: msg.confirmed ?? null, mandate: msg.mandate ?? null, before: msg.before ?? null, scheduleId: msg.scheduleId ?? null, expiresAt: msg.expiresAt ?? null, replaces: msg.replaces ?? null });
     } else if (msg.type === "desk" && msg.id) {
       desks.set(msg.id, {
         id: msg.id, at, sequence, nav: Number(msg.nav), price: Number(msg.price), premiumBps: Number(msg.premiumBps), teBps: Number(msg.teBps),

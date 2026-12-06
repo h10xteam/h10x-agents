@@ -38,15 +38,37 @@ export function companyCap(scores) {
 // manager has earned for its hires (half of its own daily limit, cap.dailyCap): refilled when under half of that,
 // cut at once when over it. Each approval costs the manager a fee (about 1 HBAR on testnet), so refills are limited
 // per day; a cut is never held back.
-export function budgetPlan({ remaining, cap, refillsToday = 0, maxRefills = 3 }) {
+// With the budget's expiry on, a refill also needs a round the manager passed: the budget is re-earned, not topped up.
+export function budgetPlan({ remaining, cap, refillsToday = 0, maxRefills = 3, passed = true }) {
   const target = BigInt(cap.dailyCap);
   const left = BigInt(remaining);
   if (left > target) return { action: "cut", target };
   if (left * 2n < target) {
+    if (!passed) return { action: "keep", target, why: "no refill in a round it did not pass" };
     if (refillsToday >= maxRefills) return { action: "keep", target, why: `already refilled ${refillsToday} time(s) today` };
     return { action: "refill", target };
   }
   return { action: "keep", target };
+}
+
+// The budget closes by itself. Each budget carries a scheduled approval of 0 HBAR that the network runs at its expiry
+// time (HIP-423, wait for expiry). Only a round the manager passes moves that time forward: when less than
+// renewUnderHours are left, a new one is scheduled `hours` ahead and the old one deleted. So the budget is never older
+// than `hours` since the manager last earned it, and if H10X stops, the network still closes it.
+// pending: the last expiry on the board, { scheduleId, expiresAt (ms) }.
+export function expiryPlan({ now, pending, passed, budget, hours = 6, renewUnderHours = 3 }) {
+  const live = pending && pending.expiresAt > now ? pending : null;
+  const inHours = live ? Math.round(((live.expiresAt - now) / 3_600_000) * 10) / 10 : null;
+  if (!passed) return { action: "keep", live, why: live ? `not renewed in a round it did not pass: it closes in ${inHours} h` : "not renewed in a round it did not pass" };
+  if (BigInt(budget) <= 0n) return { action: "keep", live, why: "no budget left to close" };
+  if (live && live.expiresAt - now > renewUnderHours * 3_600_000) return { action: "keep", live, why: `it closes on its own in ${inHours} h` };
+  return { action: live ? "renew" : "schedule", expiresAt: now + hours * 3_600_000, replaces: live?.scheduleId ?? null };
+}
+
+// The last expiry scheduled for a manager's budget, from its company records on the board.
+export function lastExpiry(company = []) {
+  const e = [...company].reverse().find((c) => c.action === "expiry" && c.scheduleId && c.expiresAt);
+  return e ? { scheduleId: e.scheduleId, expiresAt: Number(String(e.expiresAt).split(".")[0]) * 1000 } : null;
 }
 
 // The approval the budget step signs, in the summary shape the agent wallet decides on.

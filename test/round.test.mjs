@@ -400,6 +400,82 @@ test("the manager's budget at Agent Accounts follows its level, signed with its 
   assert.equal(byHand.approved.length, 0);
 });
 
+test("the budget closes by itself unless re-earned: a passed round schedules or moves its expiry, the board pays", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
+  saveWorkerFields(home, "Worker-Claude", { accountId: "0.0.9001", keyFile: "/k/claude.der" });
+  const good = '{"hbar":"1234","tokens":[{"token_id":"0.0.10754526","balance":"500"}]}';
+  const bad = '{"hbar":"1","tokens":[]}';
+  const cfg = {
+    ...config,
+    workers: [{ ...config.workers[0], payout: null }],
+    company: { budget: { manager: "Worker-Claude", for: "Scout-1", minBalanceHbar: "2", maxRefillsPerDay: 3, expiry: { hours: 6, renewUnderHours: 3 } } },
+  };
+  const NOW = 1796319446797;
+  const SEC = Math.floor(NOW / 1000);
+  const history = (scores) =>
+    scores.flatMap((sc, i) => [
+      { sequence: 2 * i + 1, at: `${i}.0`, payer: config.operator, msg: { v: 1, type: "task", id: `t${i}`, workers: ["Worker-Claude"] } },
+      { sequence: 2 * i + 2, at: `${i}.1`, payer: config.operator, msg: { v: 1, type: "score", task: `t${i}`, agent: "Worker-Claude", score: sc, passed: sc >= 0.9 } },
+    ]);
+  const expiryIn = (h) => ({ sequence: 998, at: "1796319000.0", payer: config.operator, msg: { v: 1, type: "company", manager: "Worker-Claude", action: "expiry", verdict: "schedule", scheduleId: "0.0.5000", expiresAt: String(SEC + h * 3600) } });
+  const run = async ({ answer = good, left = 220_000_000, board = history(Array(9).fill(1)), removeFails = false }) => {
+    const created = [];
+    const removed = [];
+    const approved = [];
+    const lines = [];
+    const sdk = fakeSdk();
+    const fetchImpl = async (u) => {
+      if (u.includes("/api/v1/balances")) return json({ balances: [TRUTH_ROW] });
+      if (u.includes("/allowances/crypto")) return json({ allowances: left ? [{ owner: "0.0.9001", spender: "0.0.11426068", amount: left, amount_granted: 250_000_000 }] : [] });
+      if (u.endsWith("/api/v1/accounts/0.0.9001")) return json({ account: "0.0.9001", balance: { balance: 1_000_000_000 } });
+      return json({});
+    };
+    await round({
+      config: cfg, env: creds(["hedera-key", "anthropic-key"]), home, sdk, fetchImpl, auto: true, retryDelayMs: 0, now: () => NOW,
+      runWorkerImpl: async () => ({ text: answer, usage: null }),
+      readBoardImpl: async () => board,
+      readKey: (file) => (file === "/k/claude.der" ? "der-secret-claude" : "?"),
+      payImpl: async () => ({ ok: true, result: { txId: "0.0.1@1.1" } }),
+      approveImpl: async (a) => (approved.push(a), { txId: "0.0.9001@1796319500.000000001", status: "SUCCESS" }),
+      expiryImpl: {
+        create: async (a) => (created.push(a), { scheduleId: "0.0.6000", txId: "0.0.11696126@1796319501.000000002", status: "SUCCESS", signed: { manager: true, board: true } }),
+        remove: async (id) => { if (removeFails) throw new Error("SCHEDULE_PENDING_EXPIRATION"); removed.push(id); return { gone: true, status: "SUCCESS" }; },
+      },
+      out: (l) => lines.push(l),
+    });
+    const posted = sdk.sent.filter((s) => s.kind === "submit").map((s) => JSON.parse(s.message));
+    return { created, removed, approved, expiry: posted.find((m) => m.action === "expiry"), text: lines.join("\n") };
+  };
+
+  // first passed round with a budget and no expiry: one 6 hours ahead, signed by the manager's key, on the board
+  const first = await run({});
+  assert.deepEqual(first.created.map((a) => [a.owner, a.ownerKeyDer, a.spender, a.expiresAt]), [["0.0.9001", "der-secret-claude", "0.0.11426068", (SEC + 6 * 3600) * 1000]]);
+  const e = first.expiry;
+  assert.deepEqual([e.manager, e.verdict, e.agent, e.scheduleId, e.expiresAt, e.hours, e.confirmed.status], ["Worker-Claude", "schedule", "Scout-1", "0.0.6000", String(SEC + 6 * 3600), 6, "SUCCESS"]);
+  assert.match(first.text, /it closes on its own at .* UTC unless re-earned · schedule 0\.0\.6000/);
+  // 4 hours left: nothing to do
+  const calm = await run({ board: [...history(Array(9).fill(1)), expiryIn(4)] });
+  assert.deepEqual([calm.created.length, calm.expiry], [0, undefined]);
+  // 2 hours left and passed: re-earned, the old one deleted
+  const renew = await run({ board: [...history(Array(9).fill(1)), expiryIn(2)] });
+  assert.deepEqual([renew.created.length, renew.removed, renew.expiry.verdict, renew.expiry.replaces, renew.expiry.deleted], [1, ["0.0.5000"], "renew", "0.0.5000", "SUCCESS"]);
+  // the old one could not be deleted: it closes the budget earlier, and that is said
+  const stuck = await run({ board: [...history(Array(9).fill(1)), expiryIn(2)], removeFails: true });
+  assert.equal(stuck.expiry.deleted, null);
+  assert.match(stuck.text, /not deleted .* the safe side/);
+  // a failed round: cut at once, and the expiry is not moved
+  const failed = await run({ answer: bad, board: [...history(Array(9).fill(1)), expiryIn(2)] });
+  assert.deepEqual([failed.approved.map((a) => a.tinybars), failed.created.length], [[25_000_000n], 0]);
+  assert.match(failed.text, /not renewed in a round it did not pass: it closes in 2 h/);
+  // after it closed (0 left), a failed round does not refill it
+  const closed = await run({ answer: bad, left: 0, board: [...history(Array(9).fill(1)), expiryIn(-1)] });
+  assert.deepEqual([closed.approved.length, closed.created.length], [0, 0]);
+  assert.match(closed.text, /no refill in a round it did not pass/);
+  // a passed round after it closed: refilled and a fresh expiry, nothing to delete
+  const back = await run({ left: 0, board: [...history(Array(9).fill(1)), expiryIn(-1)] });
+  assert.deepEqual([back.approved.map((a) => a.tinybars), back.expiry.verdict, back.removed.length], [[250_000_000n], "schedule", 0]);
+});
+
 test("the round remembers each mandate's agent key and passes it to the next payment", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "h10x-home-"));
   const fetchImpl = async (u) => (u.includes("/api/v1/balances") ? json({ balances: [TRUTH_ROW] }) : json({}));
