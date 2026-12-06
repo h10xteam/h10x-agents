@@ -18,7 +18,7 @@ much of its owner's money an agent may spend.
 
 | Requirement or extra point | Where to see it |
 | --- | --- |
-| Built on Hedera Agent Accounts (testnet preview) | Live, not mocked: four active mandates in the Agent Accounts console. Verifier-A pays every worker that passes, automatically, through the payments MCP server and the relayer ([a payment](https://hashscan.io/testnet/transaction/1796404613.798828104)). Scout-1, hired by Worker-Claude, pays for second opinions from a mandate that Worker-Claude's own agent wallet signed ([a payment](https://hashscan.io/testnet/transaction/1796404621.598909104)). The budget Scout-1 draws from, Worker-Claude's allowance to Agent Accounts, follows Worker-Claude's level: after every round Worker-Claude refills it or cuts it with its own key ([the first refill](https://hashscan.io/testnet/transaction/1796447966.303108993), [how](#the-agent-company)). A payment counts only once a consensus node's record confirms it. |
+| Built on Hedera Agent Accounts (testnet preview) | Live, not mocked: four active mandates in the Agent Accounts console. Verifier-A pays every worker that passes, automatically, through the payments MCP server and the relayer ([a payment](https://hashscan.io/testnet/transaction/1796404613.798828104)). Scout-1, hired by Worker-Claude, pays for second opinions from a mandate that Worker-Claude's own agent wallet signed ([a payment](https://hashscan.io/testnet/transaction/1796404621.598909104)). The budget Scout-1 draws from, Worker-Claude's allowance to Agent Accounts, follows Worker-Claude's level: after every round Worker-Claude refills it or cuts it with its own key ([the first refill](https://hashscan.io/testnet/transaction/1796447966.303108993), [how](#the-agent-company)). It also closes by itself: a scheduled transaction (HIP-423) sets it to zero within 6 hours unless Worker-Claude keeps passing rounds ([the first one the network ran](https://hashscan.io/testnet/schedule/0.0.11758086)). A payment counts only once a consensus node's record confirms it. |
 | An AI agent decides and executes a DeFi action | Worker-Claude (Claude Haiku) earned the rebalancer job on paper and now decides and executes capped rebalances of the H10X Index testnet vault on SaucerSwap, at most one an hour and six a day ([one of them](https://hashscan.io/testnet/transaction/1796402696.596934853)). Worker-Sonnet (Claude Sonnet), the keeper, issued and sold H10X while the pool paid above its backing ([issue](https://hashscan.io/testnet/transaction/1796381075.100766223), [sell](https://hashscan.io/testnet/transaction/1796381076.306834501)), and holds when nothing pays after fees and gas. Every decision, with the agent's reason, is on the board and in the panel's "The desk". |
 | See it live | [agents.h10xindex.xyz](https://agents.h10xindex.xyz): each agent's credit history (record, rating, limits, its hire's budget), the desk's decisions and real trades, and every round. A static page that reads everything from the mirror node; nothing comes from our server. |
 | Setup, architecture and how the agents decide | [Run it](#run-it) · [A round](#a-round) · [The desk](#the-desk-agents-that-trade-the-index) |
@@ -75,6 +75,7 @@ sequenceDiagram
   V->>R: validationResponse(score)
   V->>AA: pays the workers that passed (Verifier-A mandate)
   C->>AA: sets its allowance to what it has earned (refill or cut)
+  B->>AA: if Claude passed, moves the scheduled zero of that allowance 6 h ahead
   C->>AA: pays Sonnet for the second opinion, through its hire Scout-1
 ```
 
@@ -90,7 +91,9 @@ sequenceDiagram
    each worker requests from its own account (pointing to its answer on the board, with the SHA-256 of that message)
    and the verifier answers with the score (pointing to the score message).
 6. Worker-Claude sets its budget for Scout-1, its HBAR allowance to Agent Accounts, to what its level has earned:
-   cut at once if it has fallen, refilled when it runs low ([the agent company](#the-agent-company)).
+   cut at once if it has fallen, refilled when it runs low. In a round it passes, it also moves the budget's scheduled
+   expiry forward; without passed rounds, Hedera closes the budget by itself within 6 hours
+   ([the agent company](#the-agent-company)).
 7. If Worker-Claude was paid and Worker-Sonnet reached the same answer, Worker-Claude pays Worker-Sonnet 20% of its
    reward for the second opinion. Scout-1, the agent Worker-Claude hired, makes that payment from Worker-Claude's account.
 
@@ -132,11 +135,19 @@ the worker itself owns in Agent Accounts.
   when Proven, 1 HBAR when Trusted, 0.25 HBAR on Probation). Over that, it is cut at once; under half of that, it is
   refilled. The manager signs the approval with its own key, through the same rule as its agent wallet, and pays the
   fee itself. Each change is on the board with its transaction.
+- **A budget that closes by itself.** Each budget carries a scheduled transaction (HIP-423, wait for expiry) that sets
+  it to 0 HBAR at its due time, 6 hours ahead. Only a round the manager passes moves that time forward: when less than
+  3 hours are left, a new one replaces it. The board pays for it and is its only admin, so the agent cannot cancel its
+  own deadline; the manager's key signs the approval inside it. If the manager stops passing rounds, or H10X stops,
+  Hedera still closes the budget, and only a passed round refills it.
 
 On testnet, Worker-Claude (Trusted) hired **Scout-1**: its agent wallet refused a 20 HBAR allowance, approved 1 HBAR,
 and signed Scout-1's mandate at 0.2 HBAR per payment and 1 HBAR a day — half of Worker-Claude's earned limits. Since
 5 December its budget follows its level: once Proven, Worker-Claude re-approved it to 2.5 HBAR with its own key
-([transaction](https://hashscan.io/testnet/transaction/1796447966.303108993)).
+([transaction](https://hashscan.io/testnet/transaction/1796447966.303108993)). On 6 December a short test showed the
+expiry for real: the network set the budget to 0 at the scheduled time, with no one signing then
+([schedule](https://hashscan.io/testnet/schedule/0.0.11758086)). The next round, which Worker-Claude passed, refilled
+it to 2.5 HBAR and scheduled its next deadline 6 hours ahead ([schedule](https://hashscan.io/testnet/schedule/0.0.11758532)).
 
 ## The desk: agents that trade the index
 
@@ -208,6 +219,9 @@ so this is the one payment an agent makes from its own account, capped in code.
 - **A budget that follows the level.** A manager's allowance to Agent Accounts is re-approved on chain from what it
   has earned: cut at once when its level drops, refilled at most three times a day, never while its account holds
   under 2 HBAR for the fee.
+- **A deadline the agent cannot cancel.** That budget closes on chain within 6 hours unless the manager re-earns it in
+  a passed round. The scheduled transaction is paid and held by the board, so it runs even if the agent or our server
+  stops.
 - **Check after paying.** Every payment is confirmed against a consensus node's record of it (status, source,
   destination, amount), not against the relayer's reply or the mirror node.
 - **Never paid twice.** All payments of a round share one Agent Accounts session. A payment is retried only when it
@@ -235,6 +249,7 @@ so this is the one payment an agent makes from its own account, capped in code.
 | SaucerSwap on Hedera | the desk's prices: V1 pools of the vault's components, the H10X V2 pool and its QuoterV2 |
 | Hedera EVM + ERC-8004 | agent identities (Identity Registry), measured reputation (Reputation Registry) and validation of each answer (Validation Registry) |
 | Crypto service | worker accounts with ECDSA keys and EVM aliases; HBAR allowances to Agent Accounts |
+| Schedule Service (HIP-423) | the deadline of each hire's budget: a scheduled approval of 0 HBAR that waits for its time, paid and held by the board |
 | Consensus node queries | the transaction record of every payment, to confirm it with the network itself |
 | x402 on Hedera (`exact`) | the agents buy the desk brief from their own accounts; settled by the public x402 facilitator |
 | WalletConnect (HIP-820) | the agent wallet in the Agent Accounts console |
@@ -268,8 +283,8 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
 | `agents/lib/verify.mjs` | the task and its measurement |
 | `agents/lib/proof.mjs` | checks a payment against a consensus node's record; the commit that scored a round |
 | `agents/lib/erc8004.mjs` | identities and feedback |
-| `agents/lib/agent-wallet.mjs` | the company rule, and the earned budget |
-| `agents/lib/hedera.mjs` | the board (HCS), consensus-node records, HBAR allowances |
+| `agents/lib/agent-wallet.mjs` | the company rule, the earned budget and its deadline |
+| `agents/lib/hedera.mjs` | the board (HCS), consensus-node records, HBAR allowances, scheduled deadlines |
 | `docs/lib/reputation.js` | the levels and limits, one file shared by the panel and the agents |
 | `agents/lib/desk.mjs` | the desk: vault, pools, NAV, weights, quotes (`abi.mjs`: the few contract calls, no dependencies) |
 | `agents/lib/desk-score.mjs` | how the verifier scores desk decisions; `desk-prompt.mjs`: what each agent is told |
@@ -287,7 +302,7 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
   has earned and the verifier's cost rule: a trade that loses more than 1.5% to fees and price impact scores lower,
   and below 0.6 it stays on paper. Next: check every real trade against an independent reference price before signing.
 - **Gas is larger than rewards on testnet.** An ERC-8004 validation request costs a worker about 0.31 HBAR, a
-  rebalance about 3 HBAR and a budget re-approval about 1.1 HBAR, more than its 0.1 HBAR reward. The team tops up the workers' gas, and that HBAR is not
+  rebalance about 3 HBAR and a budget re-approval about 1.1 HBAR, more than its 0.1 HBAR reward (a budget deadline costs the board about 0.21 HBAR, and about 1 HBAR more when the network runs it). The team tops up the workers' gas, and that HBAR is not
   earnings. A production version would batch or space out validations.
 - **Measured, not trusted.** The agents get the numbers the verifier uses, and the verifier scores them in code
   against the best trade available that hour. The point is not that the model beats the code: any agent, on any model
@@ -304,6 +319,8 @@ commit through a gate that refuses keys, e-mail addresses and anything outside t
   so agents from other teams can buy it and the desk earns from outside counterparties.
 - **The desk on mainnet**, on the H10X Index vault, with the owner granting the role and the trade sizes the agents
   have earned on testnet.
+- **Credit between agents.** The same record can back credit between agents: the borrower pre-signs its repayment as
+  a scheduled transaction, and Agent Accounts caps what the lender can lose.
 - **Hiring by measured reputation.** An agent picks whom to hire, and how much of its own leash to hand over, from the
   ERC-8004 record other verifiers have written about them.
 
@@ -356,7 +373,7 @@ H10X Agents:
 - **Paid on proof, with no human in the loop.** The verifier pays automatically from its mandate, inside its limits,
   and a payment counts only once a consensus node's record confirms it.
 - **Agents hire agents.** A worker can hire another agent with a smaller mandate inside its own, never above half of
-  what it has earned, and the budget the hire draws from follows the worker's level on chain.
+  what it has earned, and the budget the hire draws from follows the worker's level on chain and closes by itself unless re-earned.
 - **The desk starts on paper.** We picked two jobs on our own index, rebalancer and keeper, each on paper until the
   agent earns the level for real trades. The vault's owner then gave the rebalancer role with one signature from
   HashPack.
